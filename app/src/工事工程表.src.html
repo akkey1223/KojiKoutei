@@ -1577,7 +1577,7 @@ function palHTML(id,cur,def,pal=PALETTE){cur=String(cur||'').toLowerCase();
   return`<input type="hidden" id="${id}" value="${esc(cur)}"><span class="pal" data-pal="${id}">${def?`<button type="button" class="sw swd${cur?'':' on'}" data-c="" title="既定の色（${esc(def)}）" style="background:${def}"><span>既定</span></button>`:''}${pal.map(([c,n])=>`<button type="button" class="sw${cur===c?' on':''}" data-c="${c}" title="${n}" style="background:${c}"></button>`).join('')}${cur&&!pal.some(q=>q[0]===cur)?`<button type="button" class="sw on" data-c="${cur}" title="今の色（色見本にない色）" style="background:${cur}"></button>`:''}</span>`}
 document.addEventListener('click',e=>{const b=e.target.closest('.pal .sw');if(!b)return;e.preventDefault();const pl=b.closest('.pal'),inp=document.getElementById(pl.dataset.pal);if(!inp||inp.disabled)return;
   for(const x of pl.querySelectorAll('.sw'))x.classList.toggle('on',x===b);inp.value=b.dataset.c;inp.dispatchEvent(new Event('change',{bubbles:true}))});
-function openModal(html,wide){const mb=$('#mbox');mb.onchange=mb.onclick=mb.onkeydown=null;mb.classList.toggle('wide',!!wide);mb.innerHTML=html;$('#modal').classList.add('open');modalOpen=true}
+function openModal(html,wide){const mb=$('#mbox');mb.onchange=mb.onclick=mb.onkeydown=mb.oninput=null;mb.classList.toggle('wide',!!wide);mb.innerHTML=html;$('#modal').classList.add('open');modalOpen=true}
 function closeModal(){$('#modal').classList.remove('open');modalOpen=false}
 $('#modal').addEventListener('pointerdown',e=>{if(e.target.id==='modal')closeModal()});
 function refOptions(id){const sub=subtreeIds(id);const anc=new Set();let p=byId[id]?.parent;while(p){anc.add(p);p=byId[p]?.parent}
@@ -2036,7 +2036,7 @@ function buildKoteiXml(fileName){
   recompute();
   const K=state.settings.koji,S=state.settings,f0=parse(K.from);
   if(f0==null)throw new Error('工事情報の工期（自）が未入力です');
-  const t0=parse(K.to),dn=n=>n==null?'':String(n-f0+1),r2=v=>v==null||v===''||!isFinite(v)?'':String(Math.round(v*100)/100);
+  const t0=parse(K.to)??(()=>{let m=null;for(const k in C){const e=C[k]&&C[k].pe;if(e!=null&&(m==null||e>m))m=e}return m})(),dn=n=>n==null?'':String(n-f0+1),r2=v=>v==null||v===''||!isFinite(v)?'':String(Math.round(v*100)/100);
   const rep={conv:[],fixed:[],warn:[],rev:[]};
   let NO=0;const nextNo=()=>++NO;
   const leafOf=id=>{const L=leafIds(id);return L.length?L:[id]};
@@ -2103,9 +2103,12 @@ function buildKoteiXml(fileName){
     let oth=0;if(c.cal)for(let d=s0;d<=c.pe;d++)if(off(d))oth++;
     return E('期間',[E('開始',dn(s0)),E('日数',r2(days)),E('加算',''),E('班数',String(c.work==null?1:(c.pt||1))),E('クリ',''),E('日補',''),E('雨休',c.rain?String(c.rain):'',{N:''}),E('他',oth>0?String(oth):''),E('終了',dn(c.pe)),
       E('接続点',String(cn?cn.pt:1)),E('接続日',String(cn?cn.off:1)),...(cn?[E('接続',`${cn.k.no},${cn.k.per}`)]:[]),...(ch?[E('接続子',ch)]:[])],{番号:String(i)})};
+  /* 歩掛適用年月が空のとき：工程表の中の他の歩掛の年月 → 日当りマスタの年度（令和N年度→N+2018年4月） → 工期（自）の月 */
+  const YM0=(()=>{for(const t of state.tasks){for(const b of t.buk||[])if(b.ym)return String(b.ym);for(const h of (t.xml&&t.xml.hdr)||[])if(h.ym)return String(h.ym)}
+    const m=/R0*(\d+)|令和0*(\d+)/.exec(K.masterKey||'');if(m)return`${2018+ +(m[1]||m[2])}0401`;const[y,mo]=ymd(f0);return`${y}${String(mo).padStart(2,'0')}01`})();
   const bukEl=(b,no,q)=>{const sd=+b.daily>0&&+q>0?String(Math.round(+q*(+b.ratio||1)/+b.daily*1e8)/1e8):'INF';
     return E('体系',[E('名称',b.name||''),E('単位',b.unit||''),E('数量',String(b.qty??1)),...((b.conds||[]).length?[E('施工条件',b.conds.map(([k,v])=>v===''?k:`${k}=${v}`).join('; '))]:[]),
-      ...(b.code?[E('コード',b.code),E('枝番',b.eda||'')]:[]),E('レベル','6'),E('番号',String(no)),E('歩掛適用年月',b.ym||''),...((b.J||[]).map(([q2,a])=>E('J条件',[E('設問',q2),E('回答',a)]))),
+      /* 枝番の分からない歩掛（入力データリストから作ったもの）はコード・枝番を書かない（空の枝番は読み込めないため） */...(b.code&&b.eda?[E('コード',b.code),E('枝番',b.eda)]:[]),E('レベル','6'),E('番号',String(no)),E('歩掛適用年月',b.ym||YM0),...((b.J||[]).map(([q2,a])=>E('J条件',[E('設問',q2),E('回答',a)]))),
       ...(+b.daily>0?[E('日当り施工量',String(b.daily))]:[]),E('施工日数',sd)])};
   const l4El=n=>{const t=n.t,c=C[t.id],P=n.pers,cp=C[P[0].id],D=t.frame?null:calcDur(t.buk&&!kids[t.id]?.length?t:Object.assign({},t,{bukUse:undefined}));
     const std=t.frame?0:(D&&D.raw!=null?D.raw:D&&D.work!=null?D.work:0),sumDays=P.reduce((a,p)=>{const x=C[p.id];return a+(x.src==='frame'||x.work==null?x.dur:x.work)},0);
@@ -2117,15 +2120,16 @@ function buildKoteiXml(fileName){
       ...[1,2,3].map(i=>P[i-1]?perEl(P[i-1],i):emptyPer(i))],{番号:'0'});
     const XN={yoyu:'余裕期間',prep:'準備工',clean:'後片付け工'};
     return E('体系',[E('名称',t.frame?XN[t.frame]:t.name),...(t.spec?[E('規格',t.spec)]:[]),E('単位',t.unit||'式'),E('数量',String(t.qty===''||t.qty==null?1:t.qty)),E('単位数量','1'),E('レベル','4'),...(t.frame?[]:[E('区分',t.xml&&t.xml.kubun?String(t.xml.kubun):'2')]),E('番号',String(n.no)),
-      ...bukOfL4(n).map((x,i)=>x.h?E('体系',[E('名称',x.h.name),E('単位',x.h.unit||''),E('数量',String(x.h.qty??0)),E('レベル','6'),E('番号',String(n.bukNo[i])),E('歩掛適用年月',x.h.ym||''),E('施工日数',x.h.sd||'NAN')]):bukEl(x.b,n.bukNo[i],t.qty)),hist])};
+      ...bukOfL4(n).map((x,i)=>x.h?E('体系',[E('名称',x.h.name),E('単位',x.h.unit||''),E('数量',String(x.h.qty??0)),E('レベル','6'),E('番号',String(n.bukNo[i])),E('歩掛適用年月',x.h.ym||YM0),E('施工日数',x.h.sd||'NAN')]):bukEl(x.b,n.bukNo[i],t.qty)),hist])};
   const nodeEl=n=>n.kind==='l4'?l4El(n):E('体系',[E('名称',n.name),E('単位','式'),E('数量','1'),E('単位数量','1'),E('レベル',String(n.lv)),...(n.name==='準備工'&&n.lv===1||n.name==='後片付け工'&&n.lv===1?[]:[E('区分','1')]),E('番号',String(n.no)),...n.children.map(nodeEl)],n.at);
   const P2=d=>String(d).padStart(2,'0'),ymd8=n=>{const[y,m,d]=ymd(n);return`${y}${P2(m)}${P2(d)}`};
   const kagami=E('鏡ブロック',[E('ファイル名',fileName,{形式:'2019.01'}),E('工事名',state.title||''),E('事業区分',K.jigyo||''),E('工期自',ymd8(f0)),E('日数',t0!=null?String(t0-f0+1):''),E('工事地名',K.place||''),E('工事区分',K.kubun||''),
     E('工期至',t0!=null?ymd8(t0):''),E('雨休率',String(K.rainRate??'')),E('直接工事費','0'),E('整備局',[E('コード',K.kyokuCode||''),E('名称',K.kyokuName||'')]),E('開始日',ymd8(f0)),
     E('対象工事区分',[E('名称',K.taishoName||''),E('A',String(K.A??'')),E('b',String(K.b??'')),E('準備',String(K.prepStd??K.prep??'')),E('後片付',String(K.cleanStd??K.clean??''))]),
     E('工程履歴',[E('開始日',ymd8(f0)),E('終了日',t0!=null?ymd8(t0):''),E('備考',''),E('期間数','3')],{番号:'0'})]);
-  const hol=E('休日ブロック',(S.periods||[]).map(p=>{const a=parse(p.from),b=parse(p.to);if(a==null||b==null)return null;const[ya,ma,da]=ymd(a),[,mb,db]=ymd(b);
-    return E('休日',[p.name||'作業不能期間',ma,da,p.yearly?(p.y0||ya):ya,p.yearly?(p.y1||9999):ya,mb,db,1].join(','))}).filter(Boolean));
+  const holL=(S.periods||[]).map(p=>{const a=parse(p.from),b=parse(p.to);if(a==null||b==null)return null;const[ya,ma,da]=ymd(a),[,mb,db]=ymd(b);
+    return E('休日',[p.name||'作業不能期間',ma,da,p.yearly?(p.y0||ya):ya,p.yearly?(p.y1||9999):ya,mb,db,1].join(','))}).filter(Boolean);
+  const hol=E('休日ブロック',holL.length?holL:'');
   const setB=E('設定ブロック',[E('基本設定',[E('日数表示','0')]),E('色設定',[E('文字',[E('上段',''),E('下段','')]),E('工程線',[E('上段',''),E('下段','')])])]);
   const xml=KXML.write(E('ROOT',[kagami,E('体系ブロック',roots.map(nodeEl)),E('制限制約ブロック',''),hol,setB]));
   return{xml,rep,count:{l4:L4s.length,conn:CONN.size}};
@@ -2144,6 +2148,12 @@ async function saveXmlFile(name,make){
 }
 async function exportKoteiXml(){
   const base=(state.title||'工程表').replace(/[\\/:*?"<>|]/g,'_'),name=`工程計画情報(${base}).XML`;
+  /* 鏡ブロックの必須項目：空のままだとシステムで「Parser error.」になる */
+  {const K=state.settings.koji,miss=[['from','工期（自）'],['jigyo','事業区分'],['kubun','工事区分'],['kyokuCode','整備局コード'],['kyokuName','整備局'],['taishoName','対象工事区分の名称'],['A','係数 A'],['b','係数 b']].filter(([k])=>K[k]===''||K[k]==null||(typeof K[k]==='number'&&!isFinite(K[k]))).map(x=>x[1]);
+    if(!state.title)miss.unshift('工事名');
+    if(miss.length){openModal(`<h2>XMLを書き出す前に</h2><p>工事情報の次の項目が空です。空のままのXMLは工程計画作成支援システムで読み込めないため、先に入力してください。</p><ul class="hint">${miss.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+<p class="hint">例（近畿・河川）：事業区分 河川改修、工事区分 築堤･護岸、整備局コード 86、整備局 近畿地方整備局、対象工事区分 河川工事、A 11.02、b 0.173</p>
+<div class="mf"><span class="sp"></span><button class="btn" id="xm-no">閉じる</button><button class="btn pri" id="xm-k">工事情報を開く</button></div>`);$('#xm-no').onclick=closeModal;$('#xm-k').onclick=()=>{closeModal();openKoji()};return}}
   let r;try{r=buildKoteiXml(name)}catch(err){toast('XMLを書き出せませんでした：'+(err.message||err));return}
   /* 中の「ファイル名」は保存した名前にする（保存画面で名前を変えたとき） */
   const sv=await saveXmlFile(name,n=>n===name?r.xml:buildKoteiXml(n).xml);if(!sv){toast('XMLの書き出しをやめました');return}
