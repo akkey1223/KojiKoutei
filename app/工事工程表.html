@@ -2595,12 +2595,25 @@ function buildKoteiXml(fileName){
   const xml=KXML.write(E('ROOT',[kagami,E('体系ブロック',roots.map(nodeEl)),E('制限制約ブロック',''),hol,setB]));
   return{xml,rep,count:{l4:L4s.length,conn:CONN.size}};
 }
-function exportKoteiXml(){
+/* XMLの保存：保存先と名前を選ぶ画面を出す（Edge・Chrome）。最初は共有フォルダから開き、次からは前回選んだ場所。
+   選ぶ画面が使えないときはブラウザのダウンロード（既定のダウンロードフォルダ）に保存する */
+async function saveXmlFile(name,make){
+  const blob=n=>new Blob([make(n)],{type:'application/xml'});
+  if(window.showSaveFilePicker&&(new URLSearchParams(location.search).get('testfs')!=='opfs'||window.__mockSave)){
+    const opt={id:'koji-xml',suggestedName:name,types:[{description:'工程計画情報（XML）',accept:{'application/xml':['.XML','.xml']}}]};
+    try{const h=await window.showSaveFilePicker(Object.assign({startIn:FS.root||'documents'},opt)).catch(e=>{if(e&&e.name==='AbortError')throw e;return window.showSaveFilePicker(opt)});
+      const w=await h.createWritable();await w.write(blob(h.name));await w.close();return{where:h.name}}
+    catch(e){if(e&&e.name==='AbortError')return null;toast('保存先を選ぶ画面が使えないため、ダウンロードフォルダに保存します')}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob(name));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+  return{where:name,dl:true};
+}
+async function exportKoteiXml(){
   const base=(state.title||'工程表').replace(/[\\/:*?"<>|]/g,'_'),name=`工程計画情報(${base}).XML`;
   let r;try{r=buildKoteiXml(name)}catch(err){toast('XMLを書き出せませんでした：'+(err.message||err));return}
-  const blob=new Blob([r.xml],{type:'application/xml'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+  /* 中の「ファイル名」は保存した名前にする（保存画面で名前を変えたとき） */
+  const sv=await saveXmlFile(name,n=>n===name?r.xml:buildKoteiXml(n).xml);if(!sv){toast('XMLの書き出しをやめました');return}
   const R2=r.rep,li=a=>a.map(x=>`<li>${esc(x)}</li>`).join('');
-  openModal(`<h2>XMLを書き出しました</h2><p>${esc(name)}　工程（レベル4）${r.count.l4}件、接続 ${r.count.conn}件。</p>
+  openModal(`<h2>XMLを書き出しました</h2><p>${esc(sv.where)}${sv.dl?'（ブラウザのダウンロードフォルダ）':''}　工程（レベル4）${r.count.l4}件、接続 ${r.count.conn}件。</p>
 ${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
 ${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
