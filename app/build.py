@@ -5,6 +5,7 @@ src/工事工程表.src.html の目印を、次の内容に置き換えて1つ�
   @@PDFWORKER@@    vendor/pdf.worker.min.mjs（pdf.js の処理用）
   @@CMAPS@@        vendor/cmaps/*.bcmap（日本語の文字の対応表。名前→base64 の JSON）
   @@INPPARSE@@     src/inpparse.js（入力データリストの読み取り）
+  @@KXML@@         src/kxml.js（工程計画作成支援システムのXMLの読み取り）
 
 使い方：python app/build.py
 """
@@ -28,6 +29,7 @@ def main() -> None:
         "@@CMAPS@@": json.dumps({p.stem: base64.b64encode(p.read_bytes()).decode("ascii")
                                  for p in sorted((vendor / "cmaps").glob("*.bcmap"))}),
         "@@INPPARSE@@": (HERE / "src" / "inpparse.js").read_text(encoding="utf-8"),
+        "@@KXML@@": (HERE / "src" / "kxml.js").read_text(encoding="utf-8"),
     }
     for k, v in parts.items():
         if html.count(k) != 1:

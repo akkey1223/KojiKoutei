@@ -314,6 +314,9 @@ table.ut td{border-top:1px solid var(--line2)}
 @@INPPARSE@@
 </script>
 <script>
+@@KXML@@
+</script>
+<script>
 {
 const SELF='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
 const RH=36,HALF=18;
@@ -1944,6 +1947,196 @@ ${ad?'':'<p class="hint">工事情報の変更は管理者だけができます�
     mutate(()=>{state.title=g('title').value.trim();Object.assign(K,{place:g('place').value.trim(),from:g('from').value,to:g('to').value,rainRate:g('rate').value===''?0:+g('rate').value,jigyo:g('jigyo').value.trim(),kubun:g('kubun').value.trim(),kyokuCode:g('kyokuCode').value.trim(),kyokuName:g('kyokuName').value.trim(),taishoName:g('taishoName').value.trim(),A:num('A'),b:num('b'),prep:num('prep'),clean:num('clean'),yoyu:num('yoyu'),masterKey:g('master').value});if(g('frame')&&g('frame').checked)ensureFrame()});
     R=null;closeModal();renderAll();toast('工事情報を反映しました')};
 }
+/* ---------- 工程計画作成支援システムのXMLの読み込み（照合用・既存の工程の取り込み） ----------
+   鏡 → 工事情報、休日 → 作業不能期間、体系 L1〜L4 → 工事区分〜細別、L6 → 細別の歩掛、期間 → 日数と関連付け。
+   L1「準備工」の中の余裕期間・準備工、L1「後片付け工」は日数だけの工程にする。L1 の施工個所は工程区分。
+   期間が2つ以上ある細別は、期間ごとの下位工程にする。接続（番号,期間＋接続点＋接続日）は開始日の関連付けとパスにする */
+function xmlToPlan(M){
+  const K=M.kagami,from=K.from||iso(todayN),f0=parse(from),day=n=>n==null?'':iso(f0+n-1);
+  const koji=Object.assign({},KOJI0,{place:K.place,from:K.from,to:K.to,rainRate:K.rainRate??0.9,jigyo:K.jigyo,kubun:K.kubun,kyokuCode:K.kyokuCode,kyokuName:K.kyokuName,taishoName:K.taishoName,A:K.A??'',b:K.b??'',prep:K.prep??'',clean:K.clean??'',prepStd:K.prep??'',cleanStd:K.clean??''});
+  const periods=M.holidays.map(h=>({name:h.name,from:`${h.y0}-${p2(h.m1)}-${p2(h.d1)}`,to:`${h.y0}-${p2(h.m2)}-${p2(h.d2)}`,yearly:true,y0:h.y0,y1:h.y1||9999}));
+  const tasks=[],links=[],key=new Map(),sched=[],st={nodes:0,leaf:0,buk:0,subs:0,conn:0,frames:0};
+  const L4of=n=>{const o=[];const w=x=>{if(x.level===4)o.push(x);else x.children.forEach(w)};w(n);return o};
+  const isFrame=n=>n.level===1&&(/^準備工$/.test(n.name)||/後片付|跡片付/.test(n.name));
+  const cleanT=[];
+  for(const n of M.nodes)if(isFrame(n))for(const x of L4of(n)){const fk=/余裕/.test(x.name)?'yoyu':/準備/.test(x.name)?'prep':'clean',t=frameTask(fk),p=x.hist&&x.hist.periods[0];
+    if(p&&p.days>0)koji[fk]=p.days;t.xml={no:x.no,hol:x.hist?x.hist.holiday:null};key.set(`${x.no},1`,t.id);st.frames++;(fk==='clean'?cleanT:tasks).push(t)}
+  const ratioOf=(c,q)=>{const sd=Number(c.sekoDays);return isFinite(sd)&&sd>0&&c.dailyB>0&&q>0?Math.round(sd*c.dailyB/q*1e6)/1e6:1};
+  const walk=(n,parent,proc)=>{
+    st.nodes++;const ch=n.children.filter(c=>c.level!=null&&c.level<=4);
+    const t=T(uid(),n.name,parent,{qty:n.qty??'',unit:n.unit,spec:n.spec,proc,startRule:{type:'fixed',date:from},durSrc:'work',work:''});
+    t.xml={no:n.no,kubun:n.kubun,lv:n.level,noHist:!n.hist};tasks.push(t);
+    if(ch.length&&n.level<4){for(const c of ch)walk(c,t.id,proc);return}
+    st.leaf++;const H=n.hist,ps=H?H.periods:[];
+    const L6=n.children.filter(c=>(c.level||0)>=5),isHdr=c=>/^[＜<※]/.test(c.name);
+    t.xml.hdr=L6.map((c,i)=>isHdr(c)?{i,name:c.name,unit:c.unit,qty:c.qty,ym:c.tekiyoYM,sd:c.sekoDays}:null).filter(Boolean);
+    t.buk=L6.filter(c=>!isHdr(c)).map(c=>({code:c.code,eda:c.eda,name:c.name,spec:'',kind:'',unit:c.unit,qty:c.qty??1,unitQty:c.unitQty||1,conds:c.conds,jc:c.J.map(j=>j[0]),J:c.J,
+      ratio:ratioOf(c,+n.qty),daily:c.dailyB??'',dsrc:c.dailyB!=null?'xml':'',dref:c.dailyB!=null?'工程計画作成支援システムのXML':'',use:false,ym:c.tekiyoYM}));
+    st.buk+=t.buk.length;
+    if(!H){sched.push([t,null]);return}
+    if(H.rainRate!=null&&Math.abs(H.rainRate-koji.rainRate)>1e-9)t.rainRate=H.rainRate;
+    t.restricted=H.holiday!==0;
+    const yOK=H.daily>0&&+n.qty>0;
+    for(const b of t.buk)b.use=yOK&&+b.daily>0&&Math.abs(+b.daily-H.daily)<1e-6;
+    const setDur=(x,p,single)=>{if(p&&p.parties)x.parties=p.parties;const d=p&&p.days!=null?p.days:H.std;
+      if(single&&yOK&&(d==null||Math.abs(+n.qty/H.daily-d)<0.01)){x.durSrc='yield';x.daily=H.daily}
+      else if(d>0){x.durSrc='work';x.work=d}else if(H.std>0){x.durSrc='work';x.work=H.std}else{x.durSrc='work';x.work=''}};
+    if(ps.length>1){t.daily=yOK?H.daily:'';t.durSrc=yOK?'yield':'work';t.work=H.std||'';
+      ps.forEach(p=>{const x=mkSub(`期間${p.n}`,t,'');setDur(x,p,false);x.xml={per:p.n};tasks.push(x);key.set(`${n.no},${p.n}`,x.id);sched.push([x,p]);st.subs++})}
+    else{setDur(t,ps[0]||null,true);if(ps[0])key.set(`${n.no},${ps[0].n}`,t.id);sched.push([t,ps[0]||null])}
+  };
+  for(const n of M.nodes)if(!isFrame(n))walk(n,null,procNum(n.site||1));
+  tasks.push(...cleanT);
+  for(const[x,p]of sched){
+    if(p&&p.conn){const ref=key.get(`${p.conn.no},${p.conn.per}`);if(ref){const base=p.pt===0?'start':'end';x.startRule=rel(ent(ref,p.offset??1,base));links.push({id:uid(),from:ref,to:x.id,kind:'plan',...(base==='start'?{how:'ss'}:{})});st.conn++;continue}}
+    if(p&&p.start!=null)x.startRule={type:'fixed',date:day(p.start)};
+  }
+  /* 照合用：XMLの開始・終了（通し日番号） */
+  const ref={};for(const[x,p]of sched)if(p&&p.start!=null&&p.end!=null)ref[x.id]={s:p.start,e:p.end,name:x.name};
+  st.unplaced=sched.filter(([x,p])=>!p||p.end==null).map(([x])=>x.name);
+  return{title:K.name,koji,periods,tasks,links,st,ref,f0};
+}
+/* 取り込んだ後、アプリで計算した日程とXMLの開始・終了を通し日番号で比べる */
+function xmlCompare(ref,f0){const out=[];for(const id in ref){const c=C[id],r=ref[id];if(!c)continue;
+  /* XMLは作業不能期間の中の日を開始にして期間明けから施工する。作業できる最初の日にそろえて比べる */
+  let xs=f0+r.s-1;if(c.cal)while(off(xs)&&xs<f0+r.e-1)xs++;
+  const s=c.ps-f0+1,e=c.pe-f0+1,xs1=xs-f0+1;if(s!==xs1||e!==r.e)out.push({name:r.name,xs:r.s,xe:r.e,s,e,ds:s-xs1,de:e-r.e})}return out}
+function openXmlImport(){
+  if(!isAdmin())return deny('XMLの読み込み（置き換え）は管理者だけができます');
+  let plan=null;
+  openModal(`<h2>工程計画作成支援システムのXMLを読み込む</h2>
+<p class="hint">工程計画作成支援システムが書き出したXML（工程計画情報）から、工事情報・作業不能期間・工事区分〜細別・歩掛・日数・接続を読み取り、今の工程表と置き換えます（元に戻すこともできます）。読み込んだ後、このアプリで計算した日程とXMLの開始・終了を比べた結果を表示します。</p>
+<div class="rr"><input type="file" id="xi-file" accept=".xml,.XML,application/xml,text/xml"></div>
+<div id="xi-pv"></div><p class="msg" id="xi-msg"></p>
+<div class="mf"><span class="sp"></span><button class="btn" id="xi-c">閉じる</button><button class="btn pri" id="xi-ok" disabled>読み込む</button></div>`,true);
+  $('#xi-c').onclick=closeModal;
+  $('#xi-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#xi-ok').disabled=true;$('#xi-msg').textContent='';$('#xi-pv').innerHTML='';
+    try{const M=KXML.parse(await f.arrayBuffer());plan=xmlToPlan(M);const K=M.kagami,S=plan.st;
+      $('#xi-pv').innerHTML=`<p><b>${esc(K.name)}</b>　${esc(K.place)}　工期 ${esc(K.from)}〜${esc(K.to)}（${K.days??''}日）　雨休率 ${K.rainRate??''}</p>
+<p class="hint">体系 ${S.nodes}件（細別 ${S.leaf}件、うち期間で分けた下位工程 ${S.subs}件）／歩掛 ${S.buk}件／接続 ${S.conn}件／日数だけの工程 ${S.frames}件／作業不能期間 ${plan.periods.length}件（${esc(plan.periods.map(x=>x.name).join('、'))}）</p>`;
+      $('#xi-ok').disabled=false}catch(err){$('#xi-msg').textContent='読み込めませんでした：'+(err.message||err)}};
+  $('#xi-ok').onclick=()=>{if(!plan)return;const P=plan;
+    mutate(()=>{state.title=P.title||state.title;state.settings.koji=P.koji;state.settings.periods=P.periods;state.tasks=P.tasks;state.links=P.links;sel=null});
+    const diff=xmlCompare(P.ref,P.f0),n=Object.keys(P.ref).length;
+    openModal(`<h2>XMLを読み込みました</h2>
+<p>日程の照合：XMLで日程のある ${n}件のうち、開始・終了がXMLと一致 ${n-diff.length}件、ずれ ${diff.length}件。</p>
+${P.st.unplaced.length?`<p class="hint">XMLで日程が置かれていない工程が ${P.st.unplaced.length}件あります（${esc(P.st.unplaced.slice(0,12).join('、'))}${P.st.unplaced.length>12?' ほか':''}）。読み込みでは数量・日当りから日数を計算し、XMLの開始日（無ければ工期（自））に仮に置いています。日当りが1台当りの値の工程は、班数などを確かめてください。</p>`:''}
+${diff.length?`<p class="hint">ずれの多くは、このアプリが施工日数を細別ごとに切り上げている（XMLは端数を持ち越す）ことによるものです。日は工期（自）を1日目とする通し日番号です。</p>
+<div style="max-height:50vh;overflow:auto"><table class="pt"><tbody><tr><td><small>工程</small></td><td><small>XML 開始〜終了</small></td><td><small>アプリ 開始〜終了</small></td><td><small>差（開始）</small></td><td><small>差（終了）</small></td></tr>${diff.map(d=>`<tr><td>${esc(d.name)}</td><td>${d.xs}〜${d.xe}</td><td>${d.s}〜${d.e}</td><td style="text-align:right">${d.ds>0?'+':''}${d.ds}</td><td style="text-align:right">${d.de>0?'+':''}${d.de}</td></tr>`).join('')}</tbody></table></div>`:''}
+<div class="mf"><span class="sp"></span><button class="btn pri" id="xr-ok">閉じる</button></div>`,true);
+    $('#xr-ok').onclick=closeModal};
+}
+/* ---------- 工程計画作成支援システムのXMLの書き出し ----------
+   体系：工事区分〜細別をレベル1〜4、細別の歩掛をレベル6。末端の工程（下位工程を持つ細別はその親）をレベル4にし、
+   レベル4に満たない枝は同じ名前の段を足してレベル4にそろえる（システムの書き方に合わせる）。
+   期間：末端の工程は期間1、下位工程は期間1〜3。日程は工期（自）を1日目とする通し日番号。
+   接続：期間ごとに先行は1つ（日付を決めている関連付け）。開始日の関連付けはそのまま、完了日の関連付けは開始日の接続に置き換え、
+   逆算・アンカー・日付指定の工程は接続なし（開始日だけ）で書き、置き換えたものは一覧で知らせる */
+function buildKoteiXml(fileName){
+  recompute();
+  const K=state.settings.koji,S=state.settings,f0=parse(K.from);
+  if(f0==null)throw new Error('工事情報の工期（自）が未入力です');
+  const t0=parse(K.to),dn=n=>n==null?'':String(n-f0+1),r2=v=>v==null||v===''||!isFinite(v)?'':String(Math.round(v*100)/100);
+  const rep={conv:[],fixed:[],warn:[],rev:[]};
+  let NO=0;const nextNo=()=>++NO;
+  const leafOf=id=>{const L=leafIds(id);return L.length?L:[id]};
+  /* 1) 体系の木を組む（番号は出てくる順に振る） */
+  const pkey=new Map();          /* 末端のタスクID → {no:L4の番号, per:期間} */
+  const L4s=[];                  /* {node, task, pers:[タスク…]} */
+  const grp=(name,lv,children,at)=>({name,lv,children,at,kind:'grp'});
+  const l4=(t,pers)=>{const n={kind:'l4',t,pers,lv:4};L4s.push(n);return n};
+  const pad=(t,lv,inner)=>{let n=inner;for(let k=3;k>=lv;k--)n=grp(t.name,k,[n]);return n};
+  const build=(t,lv)=>{
+    const ks=kids[t.id]||[],isSub=subP(t);
+    if(!ks.length&&t.xml&&t.xml.noHist&&t.xml.lv<4&&lv<4)return[grp(t.name,lv,[],lv===1?{施工個所:String(procNum(t.proc))}:null)];
+    if(!ks.length||isSub){let pers=isSub?ks:[t];if(pers.length>3){rep.warn.push(`「${t.name}」の下位工程が${pers.length}つあります。期間は3つまでなので、4つ目以降（${pers.slice(3).map(x=>x.name).join('、')}）は書き出していません`);pers=pers.slice(0,3)}
+      const n=l4(t,pers);return lv<4?[pad(t,lv,n)]:[n]}
+    if(lv>=4){rep.warn.push(`「${t.name}」より下は5階層以上あるため、末端の工程をそれぞれレベル4として書き出しました`);return ks.flatMap(k=>leafOf(k.id).map(id=>l4(byId[id],[byId[id]])))}
+    return[grp(t.name,lv,ks.flatMap(k=>build(k,lv+1)),lv===1?{施工個所:String(procNum(t.proc))}:null)];
+  };
+  const fr=f=>state.tasks.find(t=>t.frame===f);
+  const roots=[];
+  const yo=fr('yoyu'),pr=fr('prep'),cl=fr('clean');
+  if(yo||pr)roots.push(grp('準備工',1,[...(yo?[grp('余裕期間',2,[grp('余裕期間',3,[l4(yo,[yo])])])]:[]),...(pr?[grp('準備工',2,[grp('準備工',3,[l4(pr,[pr])])])]:[])]));
+  for(const t of state.tasks)if(!t.parent&&!t.frame)roots.push(...build(t,1));
+  if(cl)roots.push(grp('後片付け工',1,[grp('後片付け工',2,[grp('後片付け工',3,[l4(cl,[cl])])])]));
+  /* 番号：前から順に（体系の番号→その中身） */
+  const bukOfL4=n=>{const b=(n.t.buk||[]).map(x=>({b:x})),h=(n.t.xml&&n.t.xml.hdr)||[];for(const x of h)b.splice(Math.min(x.i,b.length),0,{h:x});return b};
+  const num=n=>{n.no=nextNo();if(n.kind==='grp')n.children.forEach(num);else{n.pers.forEach((p,i)=>pkey.set(p.id,{no:n.no,per:i+1}));n.bukNo=(bukOfL4(n)).map(()=>nextNo())}};
+  roots.forEach(num);
+  /* 2) 接続：日付を決めている関連付けを1つ選ぶ */
+  const keyOf=(id,base)=>{if(pkey.has(id))return pkey.get(id);const L=leafOf(id).filter(x=>pkey.has(x));if(!L.length)return null;
+    const pick=base==='start'?L.reduce((a,b)=>C[b].ps<C[a].ps?b:a):L.reduce((a,b)=>C[b].pe>C[a].pe?b:a);return pkey.get(pick)};
+  const wdiff=(a,b,cal)=>{/* addW(a,k,cal)===b となる k */if(!cal)return b-a;let k=0;if(b>a){for(let n=a+1;n<=b;n++)if(!off(n))k++}else{for(let n=a-1;n>=b;n--)if(!off(n))k--}return k};
+  const CONN=new Map();
+  for(const n of L4s)for(const p of n.pers){
+    const c=C[p.id];if(!c)continue;let cn=null;
+    if(p.frame==='prep'&&yo&&pkey.has(yo.id))cn={k:pkey.get(yo.id),pt:1,off:1};
+    else if(p.frame==='clean'){const last=state.tasks.filter(x=>!x.frame&&pkey.has(x.id)&&C[x.id]).reduce((a,x)=>!a||C[x.id].pe>C[a.id].pe?x:a,null);if(last)cn={k:pkey.get(last.id),pt:1,off:wdiff(C[last.id].pe,c.ps,false)}}
+    else if(!p.frame){
+      if(p.pin){rep.fixed.push(`${p.name}（アンカー）`)}
+      else if(REVIN[p.id]){rep.rev.push(p.name)}
+      else{
+        const tryRule=(key,which)=>{const r=p[key];if(!r||r.type!=='rel')return null;for(const e of r.refs||[]){if(REV.has(relKey(p.id,key,e.ref)))continue;const x=C[e.ref];if(!x)continue;const bd=e.base==='start'?x.ps:x.pe;
+            if(addW(bd,+e.offset||0,c.cal)===(which==='s'?c.ps:c.pe)){const k=keyOf(e.ref,e.base);if(!k)continue;
+              if(which==='s')return{k,pt:e.base==='start'?0:1,off:+e.offset||0,raw:bd+(+e.offset||0)};
+              /* 完了日の関連付け → 同じ先行の端からの開始日の接続に置き換える */
+              const o=wdiff(bd,c.ps,c.cal);rep.conv.push(`${p.name}：「${byId[e.ref].name}」の${e.base==='start'?'開始':'完了'}を基準にした完了日の関連付け → 開始日の接続（${e.base==='start'?'開始':'完了'}＋${o}日）`);return{k,pt:e.base==='start'?0:1,off:o}}}return null};
+        cn=(p.anchor!=='end'&&tryRule('startRule','s'))||(p.anchor!=='start'&&tryRule('endRule','e'))||null;
+      }}
+    if(cn)CONN.set(p.id,cn);
+  }
+  const CHILD=new Map();for(const n of L4s)for(const p of n.pers){const cn=CONN.get(p.id);if(!cn)continue;const k=`${cn.k.no},${cn.k.per}`;if(!CHILD.has(k))CHILD.set(k,`${pkey.get(p.id).no},${pkey.get(p.id).per}`)}
+  /* 3) 要素にする */
+  const E=(tag,body,at)=>[tag,at||null,body];
+  const emptyPer=i=>E('期間',[E('開始',''),E('日数',''),E('加算',''),E('班数',''),E('クリ',''),E('日補',''),E('雨休','',{N:''}),E('他',''),E('終了',''),E('接続点','1'),E('接続日','1')],{番号:String(i)});
+  const perEl=(p,i)=>{const c=C[p.id],cn=CONN.get(p.id),k=pkey.get(p.id),ch=CHILD.get(`${k.no},${k.per}`);
+    const days=c.src==='frame'||c.work==null?c.dur:c.work;
+    /* 作業不能期間の中の日に接続・日付指定されている工程は、システムと同じくその日を開始にし、期間中の作業不能の日数を「他」に書く */
+    let s0=c.ps;if(c.cal){const want=cn&&cn.raw!=null?cn.raw:(p.startRule&&p.startRule.type!=='rel'?parse(p.startRule.date):null);if(want!=null&&want<c.ps){let ok=true;for(let d=want;d<c.ps;d++)if(!off(d)){ok=false;break}if(ok)s0=want}}
+    let oth=0;if(c.cal)for(let d=s0;d<=c.pe;d++)if(off(d))oth++;
+    return E('期間',[E('開始',dn(s0)),E('日数',r2(days)),E('加算',''),E('班数',String(c.work==null?1:(c.pt||1))),E('クリ',''),E('日補',''),E('雨休',c.rain?String(c.rain):'',{N:''}),E('他',oth>0?String(oth):''),E('終了',dn(c.pe)),
+      E('接続点',String(cn?cn.pt:1)),E('接続日',String(cn?cn.off:1)),...(cn?[E('接続',`${cn.k.no},${cn.k.per}`)]:[]),...(ch?[E('接続子',ch)]:[])],{番号:String(i)})};
+  const bukEl=(b,no,q)=>{const sd=+b.daily>0&&+q>0?String(Math.round(+q*(+b.ratio||1)/+b.daily*1e8)/1e8):'INF';
+    return E('体系',[E('名称',b.name||''),E('単位',b.unit||''),E('数量',String(b.qty??1)),...((b.conds||[]).length?[E('施工条件',b.conds.map(([k,v])=>v===''?k:`${k}=${v}`).join('; '))]:[]),
+      ...(b.code?[E('コード',b.code),E('枝番',b.eda||'')]:[]),E('レベル','6'),E('番号',String(no)),E('歩掛適用年月',b.ym||''),...((b.J||[]).map(([q2,a])=>E('J条件',[E('設問',q2),E('回答',a)]))),
+      ...(+b.daily>0?[E('日当り施工量',String(b.daily))]:[]),E('施工日数',sd)])};
+  const l4El=n=>{const t=n.t,c=C[t.id],P=n.pers,cp=C[P[0].id],D=t.frame?null:calcDur(t.buk&&!kids[t.id]?.length?t:Object.assign({},t,{bukUse:undefined}));
+    const std=t.frame?0:(D&&D.raw!=null?D.raw:D&&D.work!=null?D.work:0),sumDays=P.reduce((a,p)=>{const x=C[p.id];return a+(x.src==='frame'||x.work==null?x.dur:x.work)},0);
+    const daily=t.frame?'':(+t.daily>0?t.daily:(D&&D.raw>0&&+t.qty>0?Math.round(+t.qty/D.raw*1000)/1000:''));
+    /* 施工日数の無い工程（暦日数の直接入力・日当りが未設定）は、暦日数をそのまま日数にして雨休率0で書く */
+    const rate=t.frame||P.every(p=>C[p.id].work==null)?0:rateOf(P[0]),rain=P.reduce((a,p)=>a+(C[p.id].rain||0),0);
+    const hist=E('工程履歴',[E('日当り作業量',String(daily)),E('雨休率',String(rate)),E('金額','0'),E('標準作業日数',r2(std)),E('雨休',rain?String(rain):'',{雨休率:rain?String(rain):'',閉所:'',気象:''}),
+      E('設定残日数',r2(std-sumDays)),E('休日',P[0].frame?String(t.xml&&t.xml.hol!=null?t.xml.hol:(P[0].frame==='clean'?1:0)):P[0].restricted===false?'0':'1'),E('供用1',''),E('供用2',''),E('供用3',''),E('摘要',''),
+      ...[1,2,3].map(i=>P[i-1]?perEl(P[i-1],i):emptyPer(i))],{番号:'0'});
+    const XN={yoyu:'余裕期間',prep:'準備工',clean:'後片付け工'};
+    return E('体系',[E('名称',t.frame?XN[t.frame]:t.name),...(t.spec?[E('規格',t.spec)]:[]),E('単位',t.unit||'式'),E('数量',String(t.qty===''||t.qty==null?1:t.qty)),E('単位数量','1'),E('レベル','4'),...(t.frame?[]:[E('区分',t.xml&&t.xml.kubun?String(t.xml.kubun):'2')]),E('番号',String(n.no)),
+      ...bukOfL4(n).map((x,i)=>x.h?E('体系',[E('名称',x.h.name),E('単位',x.h.unit||''),E('数量',String(x.h.qty??0)),E('レベル','6'),E('番号',String(n.bukNo[i])),E('歩掛適用年月',x.h.ym||''),E('施工日数',x.h.sd||'NAN')]):bukEl(x.b,n.bukNo[i],t.qty)),hist])};
+  const nodeEl=n=>n.kind==='l4'?l4El(n):E('体系',[E('名称',n.name),E('単位','式'),E('数量','1'),E('単位数量','1'),E('レベル',String(n.lv)),...(n.name==='準備工'&&n.lv===1||n.name==='後片付け工'&&n.lv===1?[]:[E('区分','1')]),E('番号',String(n.no)),...n.children.map(nodeEl)],n.at);
+  const P2=d=>String(d).padStart(2,'0'),ymd8=n=>{const[y,m,d]=ymd(n);return`${y}${P2(m)}${P2(d)}`};
+  const kagami=E('鏡ブロック',[E('ファイル名',fileName,{形式:'2019.01'}),E('工事名',state.title||''),E('事業区分',K.jigyo||''),E('工期自',ymd8(f0)),E('日数',t0!=null?String(t0-f0+1):''),E('工事地名',K.place||''),E('工事区分',K.kubun||''),
+    E('工期至',t0!=null?ymd8(t0):''),E('雨休率',String(K.rainRate??'')),E('直接工事費','0'),E('整備局',[E('コード',K.kyokuCode||''),E('名称',K.kyokuName||'')]),E('開始日',ymd8(f0)),
+    E('対象工事区分',[E('名称',K.taishoName||''),E('A',String(K.A??'')),E('b',String(K.b??'')),E('準備',String(K.prepStd??K.prep??'')),E('後片付',String(K.cleanStd??K.clean??''))]),
+    E('工程履歴',[E('開始日',ymd8(f0)),E('終了日',t0!=null?ymd8(t0):''),E('備考',''),E('期間数','3')],{番号:'0'})]);
+  const hol=E('休日ブロック',(S.periods||[]).map(p=>{const a=parse(p.from),b=parse(p.to);if(a==null||b==null)return null;const[ya,ma,da]=ymd(a),[,mb,db]=ymd(b);
+    return E('休日',[p.name||'作業不能期間',ma,da,p.yearly?(p.y0||ya):ya,p.yearly?(p.y1||9999):ya,mb,db,1].join(','))}).filter(Boolean));
+  const setB=E('設定ブロック',[E('基本設定',[E('日数表示','0')]),E('色設定',[E('文字',[E('上段',''),E('下段','')]),E('工程線',[E('上段',''),E('下段','')])])]);
+  const xml=KXML.write(E('ROOT',[kagami,E('体系ブロック',roots.map(nodeEl)),E('制限制約ブロック',''),hol,setB]));
+  return{xml,rep,count:{l4:L4s.length,conn:CONN.size}};
+}
+function exportKoteiXml(){
+  const base=(state.title||'工程表').replace(/[\\/:*?"<>|]/g,'_'),name=`工程計画情報(${base}).XML`;
+  let r;try{r=buildKoteiXml(name)}catch(err){toast('XMLを書き出せませんでした：'+(err.message||err));return}
+  const blob=new Blob([r.xml],{type:'application/xml'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+  const R2=r.rep,li=a=>a.map(x=>`<li>${esc(x)}</li>`).join('');
+  openModal(`<h2>XMLを書き出しました</h2><p>${esc(name)}　工程（レベル4）${r.count.l4}件、接続 ${r.count.conn}件。</p>
+${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
+${R2.rev.length?`<h3>逆算の工程（接続なし・開始日で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
+${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
+${R2.warn.length?`<h3>注意</h3><ul class="hint">${li(R2.warn)}</ul>`:''}
+<p class="hint">書式は工程計画作成支援システムの出力に合わせています（宣言 Shift_JIS・中身 UTF-8・改行 CRLF）。日数は端数を切り上げた施工日数で書いています。</p>
+<div class="mf"><span class="sp"></span><button class="btn pri" id="xo-ok">閉じる</button></div>`,true);$('#xo-ok').onclick=closeModal;
+}
 function openIO(){
   const json=JSON.stringify(curData(),null,1);
   openModal(`<h2>書き出し・読み込み</h2>
@@ -1954,6 +2147,8 @@ function openIO(){
 <p class="hint">JSONファイルを選ぶか、上の欄にJSONを貼り付けて「欄の内容を読み込む」を押してください。今の工程表は置き換わります（元に戻すこともできます）。</p>
 <div class="rr adm"><input type="file" id="io-file" accept=".json,application/json"><button class="btn" id="io-load">欄の内容を読み込む</button></div><p class="hint" style="${isAdmin()?'display:none':''}">読み込み（置き換え）は管理者だけができます。</p>
 <p class="msg" id="io-msg"></p>
+<h3>工程計画作成支援システムのXML</h3>
+<div class="rr"><button class="btn" id="io-xmlout">XMLで書き出す</button><span class="adm"><button class="btn" id="io-xmlin">XMLを読み込む…</button></span></div>
 <h3>日当りマスタ（歩掛ごとの日当り施工量）</h3>
 <p class="hint">日当り抽出アプリが積算基準書から作った JSON（例：日当り施工量_令和8年度.json、R08_日当り.json）を共有フォルダに登録します。登録すると、入力データリストの取り込みと詳細設定の「歩掛」で日当りの候補が出ます。</p>
 <ul class="lst" id="io-mlist"><li><span class="hint">確認しています…</span></li></ul>
@@ -1970,6 +2165,8 @@ function openIO(){
   $('#io-load').onclick=()=>load($('#io-text').value);
   $('#io-file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>load(r.result);r.readAsText(f)};
   $('#io-close').onclick=closeModal;
+  $('#io-xmlin').onclick=()=>{closeModal();openXmlImport()};
+  $('#io-xmlout').onclick=()=>{closeModal();exportKoteiXml()};
 }
 
 /* ---------- ツールバー ---------- */
