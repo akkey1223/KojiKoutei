@@ -1993,7 +1993,7 @@ function xmlToPlan(M){
   }
   /* 照合用：XMLの開始・終了（通し日番号） */
   const ref={};for(const[x,p]of sched)if(p&&p.start!=null&&p.end!=null)ref[x.id]={s:p.start,e:p.end,name:x.name};
-  st.unplaced=sched.filter(([x,p])=>!p||p.end==null).map(([x])=>x.name);
+  st.unplaced=sched.filter(([x,p])=>(!p||p.end==null)&&!(x.xml&&x.xml.noHist&&x.xml.lv<4)).map(([x])=>x.name);
   return{title:K.name,koji,periods,tasks,links,st,ref,f0};
 }
 /* 取り込んだ後、アプリで計算した日程とXMLの開始・終了を通し日番号で比べる */
@@ -2075,7 +2075,13 @@ function buildKoteiXml(fileName){
     else if(p.frame==='clean'){const last=state.tasks.filter(x=>!x.frame&&pkey.has(x.id)&&C[x.id]).reduce((a,x)=>!a||C[x.id].pe>C[a.id].pe?x:a,null);if(last)cn={k:pkey.get(last.id),pt:1,off:wdiff(C[last.id].pe,c.ps,false)}}
     else if(!p.frame){
       if(p.pin){rep.fixed.push(`${p.name}（アンカー）`)}
-      else if(REVIN[p.id]){rep.rev.push(p.name)}
+      else if(REVIN[p.id]){
+        /* 逆算：この工程の日付を決めている後ろの工程に、開始（接続点0）か完了（接続点1）からの接続で書く（接続日は負になる） */
+        const rs=REVIN[p.id].filter(r=>C[r.h]&&keyOf(r.h,r.key==='startRule'?'start':'end'));
+        const hit=rs.find(r=>{const h=C[r.h],hd=r.key==='startRule'?h.ps:h.pe;return addW(hd,-(r.off||0),c.cal)===(r.base==='start'?c.ps:c.pe)})||rs[0];
+        if(hit){const h=C[hit.h],st=hit.key==='startRule',hd=st?h.ps:h.pe,o=wdiff(hd,c.ps,c.cal);cn={k:keyOf(hit.h,st?'start':'end'),pt:st?0:1,off:o};
+          rep.rev.push(`${p.name}：「${byId[hit.h].name}」の${st?'開始':'完了'}＋${o}日の接続`)}
+        else rep.rev.push(`${p.name}（接続なし・開始日で書き出し）`)}
       else{
         const tryRule=(key,which)=>{const r=p[key];if(!r||r.type!=='rel')return null;for(const e of r.refs||[]){if(REV.has(relKey(p.id,key,e.ref)))continue;const x=C[e.ref];if(!x)continue;const bd=e.base==='start'?x.ps:x.pe;
             if(addW(bd,+e.offset||0,c.cal)===(which==='s'?c.ps:c.pe)){const k=keyOf(e.ref,e.base);if(!k)continue;
@@ -2131,7 +2137,7 @@ function exportKoteiXml(){
   const R2=r.rep,li=a=>a.map(x=>`<li>${esc(x)}</li>`).join('');
   openModal(`<h2>XMLを書き出しました</h2><p>${esc(name)}　工程（レベル4）${r.count.l4}件、接続 ${r.count.conn}件。</p>
 ${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
-${R2.rev.length?`<h3>逆算の工程（接続なし・開始日で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
+${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
 ${R2.warn.length?`<h3>注意</h3><ul class="hint">${li(R2.warn)}</ul>`:''}
 <p class="hint">書式は工程計画作成支援システムの出力に合わせています（宣言 Shift_JIS・中身 UTF-8・改行 CRLF）。日数は端数を切り上げた施工日数で書いています。</p>
