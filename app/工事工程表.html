@@ -1212,6 +1212,8 @@ function renderChart(){
   /* 白・パステルなど明るい色のバーは背景と見分けにくいので細い灰色の枠を付ける */
   /* バーの枠線：どの色でも、塗りの色を暗くした色で囲む（黒は灰色） */
   const edgeC=c=>{const m=/^#?([0-9a-f]{6})$/i.exec(c||'');if(!m)return'#555';const n=parseInt(m[1],16),k=.55,h=v=>Math.round(v*k).toString(16).padStart(2,'0'),r=n>>16,g=n>>8&255,b=n&255;return r+g+b<60?'#6b7280':'#'+h(r)+h(g)+h(b)};
+  /* バーの中の文字の色：明るい色（パステル・水色・黄・緑・白など）の上は黒、暗い色の上は白 */
+  const txtC=c=>{const m=/^#?([0-9a-f]{6})$/i.exec(c||'');if(!m)return'#fff';const n=parseInt(m[1],16);return(.299*(n>>16)+.587*(n>>8&255)+.114*(n&255))>140?'#000':'#fff'};
   const lightC=c=>{const m=/^#?([0-9a-f]{6})$/i.exec(c||'');if(!m)return false;const n=parseInt(m[1],16),r=n>>16,g=n>>8&255,b=n&255;return(.299*r+.587*g+.114*b)>200};
   const hatch=(col,dir)=>{const k=dir+col;if(!HP.has(k))HP.set(k,`<pattern id="hp${HP.size}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(${dir==='up'?45:-45})"><rect width="1.6" height="5" fill="${col}"/></pattern>`);return`url(#hp${[...HP.keys()].indexOf(k)})`};
   /* 矢印の形（➩）：軸は細く、矢じりはバーの高さより少し大きく。aL/aR が矢じりを付ける端 */
@@ -1261,9 +1263,9 @@ function renderChart(){
     if(c.pin){fg+=`<rect x="${x1-2.5}" y="${top+0.5}" width="${w+5}" height="${HALF}" rx="4" class="ancb"/>`;lb+=`<text x="${x1-3}" y="${top+HALF-3}" class="anct" text-anchor="end"${V.lblStart&&!inRow?' dx="-30"':''}>⚓</text>`}
     if(V.showCrit!==false&&CP.bars.has(t.id))fg+=`<rect x="${x1-1.5}" y="${top+1.5}" width="${w+3}" height="${HALF-2}" rx="4" class="crb" stroke="${S.colors.crit}"><title>クリティカルパス</title></rect>`;
     const si=inRow&&SUBI[t.id];
-    if(si){const same=inRow==='row'?si.peers.filter(o=>SUBI[o].j<si.j&&C[o].ps===c.ps).length:0,bx=(w>=24?x1+9:x1-9)+same*17;lb+=`<g data-lid="${t.id}" data-sub="1"><circle cx="${bx}" cy="${top+HALF/2+1}" r="7.5" fill="${si.col}" stroke="#fff" stroke-width="1.2"/><text x="${bx}" y="${top+HALF/2+4.5}" class="lbin" text-anchor="middle">${si.j+1}</text></g>`}
+    if(si){const same=inRow==='row'?si.peers.filter(o=>SUBI[o].j<si.j&&C[o].ps===c.ps).length:0,bx=(w>=24?x1+9:x1-9)+same*17;lb+=`<g data-lid="${t.id}" data-sub="1"><circle cx="${bx}" cy="${top+HALF/2+1}" r="7.5" fill="${si.col}" stroke="#fff" stroke-width="1.2"/><text x="${bx}" y="${top+HALF/2+4.5}" class="lbin" text-anchor="middle" style="fill:${txtC(si.col)}">${si.j+1}</text></g>`}
     if(t.id===sel&&(inRow||V.show!=='both')){fg+=`<rect x="${x1-2}" y="${top+1}" width="${w+4}" height="${HALF-1}" rx="4" class="selbar"/>`;if(c.as!=null)fg+=`<rect x="${X(c.as)-2}" y="${top+HALF}" width="${X(c.aeDraw+1)-X(c.as)+4}" height="${HALF-1}" rx="4" class="selbar"/>`}
-    if(inRow){if(inRow==='lbl'&&V.lblName&&w>t.name.length*11+(si?30:8))lb+=`<text x="${x1+w/2+(si?9:0)}" y="${top+13}" class="lbin" text-anchor="middle">${esc(t.name)}</text>`}
+    if(inRow){if(inRow==='lbl'&&V.lblName&&w>t.name.length*11+(si?30:8))lb+=`<text x="${x1+w/2+(si?9:0)}" y="${top+13}" class="lbin" text-anchor="middle" style="fill:${t.barFill?'#000':txtC(cp)}">${esc(t.name)}</text>`}
     else{if(V.lblStart)lb+=`<text x="${x1-4}" y="${top+13}" class="lb" text-anchor="end">${md(c.ps)}</text>`;
       let lx=x2+(END_IN.has(t.id)?14:4);if(V.lblEnd){lb+=`<text x="${lx}" y="${top+13}" class="lb">${md(c.pe)}</text>`;lx+=md(c.pe).length*6.3+6}
       if(V.lblName){lb+=`<text x="${lx}" y="${top+13}" class="lb nm">${esc(t.name)}</text>`;lx+=t.name.length*11.5+6}
