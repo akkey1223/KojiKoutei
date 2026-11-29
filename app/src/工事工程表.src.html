@@ -70,6 +70,8 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .pal .sw{width:20px;height:20px;padding:0;border:1px solid #9aa3ad;border-radius:3px;cursor:pointer}
 .pal .sw.on{outline:2px solid var(--acc);outline-offset:1px}
 .pal .swd{width:auto;min-width:34px;font-size:10px;color:#fff;text-shadow:0 0 2px #000}
+.c.sum.bad{color:#d62828;font-weight:600}
+.warnt{color:#d62828}
 .c.sum{color:var(--mut);font-style:italic}
 .c input.pc{text-align:center;padding:0 1px}
 .c input[type=date]{padding:0 2px;font-variant-numeric:tabular-nums}
@@ -464,14 +466,16 @@ function calcDur(t){
     if(!(q>0))err='数量が未入力です';else if(!n)err='日数に使う歩掛の日当り施工量が未設定です（詳細設定の「歩掛」で選びます）';else work=w}
   else{work=+t.work;if(!(work>0)){work=null;err='施工日数が未入力です'}}
   if(work==null)return{dur:fix,work:null,rain:null,rate,pt,src:t.durSrc,err};
+  /* 数量から出す施工日数（数量÷日当り・歩掛）は細別ごとに端数を切り上げる（端数は持ち越さない）。直接入力の施工日数はそのまま */
+  const raw=work;if(t.durSrc==='yield'||t.durSrc==='buk')work=Math.ceil(work-1e-9);
   const rain=Math.ceil(work*rate-1e-9);
-  return{dur:Math.max(1,Math.ceil((work+rain)/pt-1e-9)),work,rain,rate,pt,src:t.durSrc};
+  return{dur:Math.max(1,Math.ceil((work+rain)/pt-1e-9)),work,raw,rain,rate,pt,src:t.durSrc};
 }
 const f2=v=>v==null||!isFinite(v)?'':(Math.round(v*100)/100).toString();
 function durText(t,c){if(!c||c.parent)return'';if(t.frame)return`日数だけの工程：工事情報の${FRAME[t.frame]} ${c.dur}日（雨休率・作業不能期間は使わず暦日で数えます）`;if(c.anchor==='both')return'開始日と完了日の両方で拘束しているため、暦日数は日付から決まります';
   if(c.src==='fixed')return`暦日数 ${c.dur}日（直接入力）`;if(c.work==null)return c.derr||'';
   const nb=bukOf(t).filter(b=>b.use&&+b.daily>0);
-  return`${c.src==='yield'?`数量 ${t.qty}÷日当り施工量 ${t.daily}＝`:c.src==='buk'?`歩掛 ${nb.map(b=>`${b.name}（日当り ${b.daily}）`).join('＋')} から `:''}施工日数 ${f2(c.work)}日＋雨休 ${c.rain}日（雨休率 ${c.rate}）${c.pt>1?`÷班数 ${c.pt}`:''} → 暦日数 ${c.dur}日`}
+  return`${c.src==='yield'?`数量 ${t.qty}÷日当り施工量 ${t.daily}＝`:c.src==='buk'?`歩掛 ${nb.map(b=>`${b.name}（日当り ${b.daily}）`).join('＋')} から `:''}施工日数 ${c.raw!=null&&Math.abs(c.raw-c.work)>1e-9?`${f2(c.raw)}→切上げ `:''}${f2(c.work)}日＋雨休 ${c.rain}日（雨休率 ${c.rate}）${c.pt>1?`÷班数 ${c.pt}`:''} → 暦日数 ${c.dur}日`}
 function normalize(){
   const ids=new Set(state.tasks.map(t=>t.id)),ch={},out=[],seen=new Set();
   for(const t of state.tasks){if(t.parent&&(!ids.has(t.parent)||t.parent===t.id))t.parent=null;(ch[t.parent||'root']=ch[t.parent||'root']||[]).push(t)}
@@ -778,7 +782,7 @@ function cellsHTML(t,wbs,depth,si){
 <div class="c"><input data-k="unit" value="${esc(t.unit)}"${RD}></div>
 ${P||t.frame?ro(''):t.durSrc==='buk'?`<div class="c auto" title="${esc('歩掛ごとの日当り施工量から計算（詳細設定の「歩掛」で変更）\n'+durText(t,c))}"><input type="number" value="${c.work>0&&+t.qty>0?f2(+t.qty/c.work):''}" readonly></div>`:`<div class="c${t.durSrc==='yield'?'':' auto'}"><input type="number" min="0" step="any" data-k="daily" value="${esc(t.daily)}"${RD} title="日当り施工量（数量÷日当り施工量で施工日数を計算）"></div>`}
 ${P||t.frame?ro(''):`<div class="c"><input type="number" min="1" data-k="parties" value="${esc(t.parties)}"${RD}></div>`}
-${t.frame?ro(''):P?(()=>{const L=leafIds(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0);return`<div class="c ro num sum" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日\n暦日数の欄は全体の期間（開始〜完了）`)}">${f2(w)}</div>`})():`<div class="c${t.durSrc==='work'?'':' auto'}" title="${esc(durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}${c.src==='yield'||c.src==='buk'?' readonly':''}></div>`}
+${t.frame?ro(''):P?(()=>{const L=leafIds(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0),B=subP(t)?baseWork(t):null,bad=B!=null&&Math.abs(w-B)>1e-9;return`<div class="c ro num sum${bad?' bad':''}" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日${B!=null?`\n「${t.name}」の施工日数（分ける前の数量から・端数切上げ）${B}日${bad?`\n差 ${f2(w-B)}日：下位工程の日数を調整してください`:'（一致）'}`:''}\n暦日数の欄は全体の期間（開始〜完了）`)}">${f2(w)}${B!=null?`/${B}`:''}</div>`})():`<div class="c${t.durSrc==='work'?'':' auto'}" title="${esc(durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}${c.src==='yield'||c.src==='buk'?' readonly':''}></div>`}
 ${P?ro(c.dur,'num'):`<div class="c${t.frame||t.durSrc==='fixed'||t.anchor==='both'?'':' auto'}" title="${esc(durText(t,c)+(c.offd>0?'\n'+offNote(c):''))}"><input type="number" min="1" data-k="dur" value="${c.dur}"${RD}></div>`}
 ${P?ro(fmt(c.ps)):`<div class="c${c.pin?' pin':c.back?' rev':sRel?' rel':''}" title="${esc(sTip)}">${di('ps',c.ps)}</div>`}
 ${P?ro(fmt(c.pe)):`<div class="c${c.back?' rev':eRel?' rel':''}${c.over?' over':''}" title="${esc(eTip+(c.dl!=null?'\n'+ruleText(t,'deadline')+(c.over?`\n→ ${c.over}日超過`:'\n→ 期限内'):''))}">${di('pe',c.pe)}</div>`}
@@ -1148,11 +1152,18 @@ function subDurFor(T,q){const tq=+T.qty,r=tq>0&&q!==''&&+q>=0?+q/tq:1;return{wor
 function mkSub(name,S0,q){const x=T(uid(),name,S0.id,{buk:[],qty:q,unit:S0.unit,spec:''});for(const k of SUB_KEYS)x[k]=JSON.parse(JSON.stringify(S0[k]??''));
   Object.assign(x,subDurFor(S0,q));x.bukUse=(S0.buk||[]).map(b=>!!b.use);return x}
 function newSub(T,name,q,after){const x=mkSub(name,T,q);x.startRule=rel(ent(after.id));x.endRule={type:'fixed',date:''};x.anchor='start';return x}
+/* 細別の施工日数 W（端数切上げ済み）を、数量の割合で整数の日数に振り分ける（最大剰余法。合計は W） */
+function allocDays(W,qs){const n=qs.length;if(!(W>0)||!n)return qs.map(()=>'');const tq=qs.reduce((a,q)=>a+(+q>0?+q:0),0);
+  const r=qs.map(q=>tq>0?(+q>0?+q:0)/tq*W:W/n),fl=r.map(Math.floor);let rest=W-fl.reduce((a,v)=>a+v,0);
+  const ord=r.map((v,i)=>[v-fl[i],i]).sort((a,b)=>b[0]-a[0]);for(let k=0;k<ord.length&&rest>0;k++,rest--)fl[ord[k][1]]++;return fl}
+/* 細別そのもの（分ける前の数量）から出す施工日数。数量・日当りから出せないときは null */
+function baseWork(T){if(!T||!(T.durSrc==='yield'||T.durSrc==='buk'))return null;const D=calcDur(Object.assign({},T,{bukUse:undefined}));return D.work}
 function doMakeSubs(id,defs,how){
   mutate(()=>{const T=byId[id];const ps=[];
     defs.forEach((d,j)=>{let x;
       if(!j){x=mkSub(d.name,T,d.qty);for(const k of['startRule','endRule','anchor','deadline'])x[k]=JSON.parse(JSON.stringify(T[k]??null));if(T.pin)x.pin=T.pin;x.as=T.as;x.ae=T.ae;x.prog=T.prog;if(T.anchor==='both')x.anchor='start'}
       else x=newSub(T,d.name,d.qty,ps[j-1]);
+      if(d.work!==''&&d.work!=null&&+d.work>0&&(how==='split'||d.edited)){x.durSrc='work';x.work=+d.work}
       ps.push(x)});
     delete T.pin;T.as='';T.ae='';T.prog=0;T.collapsed=false;
     /* この工程を基準にしていた工程・パスを下位工程に付け替える：開始は1つ目、完了は 数量を分けた→最後／同じ数量（設置・撤去など）→1つ目 */
@@ -1163,7 +1174,7 @@ function doMakeSubs(id,defs,how){
 }
 function addSub(id){
   const T=byId[id];if(!T||!subP(T))return;if(!owns(id))return deny();
-  mutate(()=>{const ks=kids[id],last=ks[ks.length-1],sq=ks.reduce((a,k)=>a+(+k.qty||0),0),rest=+T.qty>0?Math.round((+T.qty-sq)*100)/100:'',x=newSub(T,'下位工程'+(ks.length+1),rest>0?rest:(+T.qty>0&&ks.every(k=>+k.qty===+T.qty)?T.qty:''),last);T.collapsed=false;state.tasks.splice(subEnd(id),0,x);sel=x.id});
+  mutate(()=>{const ks=kids[id],last=ks[ks.length-1],sq=ks.reduce((a,k)=>a+(+k.qty||0),0),rest=+T.qty>0?Math.round((+T.qty-sq)*100)/100:'',x=newSub(T,'下位工程'+(ks.length+1),rest>0?rest:(+T.qty>0&&ks.every(k=>+k.qty===+T.qty)?T.qty:''),last),W=baseWork(T),sw=ks.reduce((a,k)=>a+(C[k.id]&&C[k.id].work||0),0);if(W!=null&&W-sw>0){x.durSrc='work';x.work=W-sw}T.collapsed=false;state.tasks.splice(subEnd(id),0,x);sel=x.id});
   toast('下位工程を追加しました（前の下位工程の完了の翌日から）');
 }
 /* 下位工程をやめる：1つ目の下位工程の日程・関連付け・実績を細別に戻し、下位工程を消す（下位工程を指していた関連付けは細別に付け替える） */
@@ -1192,22 +1203,30 @@ function openSubs(id){
   let n=2,how=hasQ?'split':'same';
   const defQ=(i)=>!hasQ?'':how==='same'?q:(()=>{const u=Number.isInteger(+q)?1:100,b=Math.floor(+q/n*u)/u;return i<n-1?b:Math.round((+q-b*(n-1))*100)/100})();
   const names=Array.from({length:9},(_,i)=>'下位工程'+(i+1));
-  const rowsH=()=>Array.from({length:n},(_,i)=>`<tr><td>${i+1}</td><td><input class="fld" data-pn="${i}" value="${esc(names[i])}" style="width:10em"></td><td><input class="fld" type="number" step="any" min="0" data-pq="${i}" value="${defQ(i)}" style="width:8em"> ${unit}</td><td data-pd="${i}" style="text-align:right;white-space:nowrap"></td></tr>`).join('');
+  const W=baseWork(t),ed=new Set();
+  const rowsH=()=>Array.from({length:n},(_,i)=>`<tr><td>${i+1}</td><td><input class="fld" data-pn="${i}" value="${esc(names[i])}" style="width:10em"></td><td><input class="fld" type="number" step="any" min="0" data-pq="${i}" value="${defQ(i)}" style="width:8em"> ${unit}</td><td><input class="fld" type="number" step="any" min="0" data-pw="${i}" value="" style="width:5em"> 日</td><td data-pd="${i}" style="text-align:right;white-space:nowrap"></td></tr>`).join('');
   openModal(`<h2>下位工程を作る：${esc(t.name)}</h2>
 <p class="hint">この工程の下に、下位工程（設置・撤去など）を行として作ります。下位工程はそれぞれ日数・日程・関連付けを持ち、「${esc(t.name)}」の行は下位工程の合計（施工日数の合計と、全体の期間のバー）になります。歩掛は「${esc(t.name)}」に残し、日数に使う歩掛は下位工程ごとに選べます。</p>
 <div class="rr"><label>下位工程の数 <select class="fld" id="pp-n">${[2,3,4,5,6].map(v=>`<option value="${v}">${v}</option>`).join('')}</select></label>
 ${hasQ?`<span style="width:16px"></span><label><input type="radio" name="pp-how" value="split" checked> 数量を分ける（合計＝${esc(q)}${unit}）</label><label><input type="radio" name="pp-how" value="same"> 各下位工程で同じ数量（設置と撤去など、別の作業）</label>`:''}</div>
-<table class="pt"><tbody><tr><td></td><td><small>下位工程の名前</small></td><td><small>数量</small></td><td><small>暦日数（目安）</small></td></tr></tbody><tbody id="pp-rows">${rowsH()}</tbody></table>
+<table class="pt"><tbody><tr><td></td><td><small>下位工程の名前</small></td><td><small>数量</small></td><td><small>施工日数</small></td><td><small>暦日数（目安）</small></td></tr></tbody><tbody id="pp-rows">${rowsH()}</tbody></table>
 <p class="hint" id="pp-sum"></p>
-<p class="hint">1つ目の下位工程は今の日程・関連付け・実績を引き継ぎます。2つ目以降は前の下位工程の完了の翌日から始まる関連付けを入れるので、間を空けるときは後で関連付けを変えてください。ほかの工程がこの工程を基準にしているときは、開始日の基準は1つ目に、完了日の基準は「数量を分ける」なら最後、「同じ数量」なら1つ目の下位工程に付け替えます。</p>
+<p class="hint">施工日数は、分ける前の「${esc(t.name)}」の数量から出した日数（端数切上げ）を下位工程に振り分けます。内容に合わせて各下位工程の日数を直し、合計がその日数になるよう調整してください（直した日数は下位工程の「施工日数（直接入力）」になります）。1つ目の下位工程は今の日程・関連付け・実績を引き継ぎます。2つ目以降は前の下位工程の完了の翌日から始まる関連付けを入れるので、間を空けるときは後で関連付けを変えてください。ほかの工程がこの工程を基準にしているときは、開始日の基準は1つ目に、完了日の基準は「数量を分ける」なら最後、「同じ数量」なら1つ目の下位工程に付け替えます。</p>
 <div class="mf"><span class="sp"></span><button class="btn" id="pp-c">やめる</button><button class="btn pri" id="pp-ok">作る</button></div>`);
-  const box=$('#mbox'),read=()=>Array.from({length:n},(_,i)=>({name:(box.querySelector(`[data-pn="${i}"]`).value.trim()||names[i]),qty:box.querySelector(`[data-pq="${i}"]`).value===''?'':+box.querySelector(`[data-pq="${i}"]`).value}));
-  const prev=()=>{const ds=read();ds.forEach((d,i)=>{const x=Object.assign({},t,{qty:d.qty},subDurFor(t,d.qty));const D=calcDur(x);box.querySelector(`[data-pd="${i}"]`).textContent=D.dur+'日'});
-    const sm=ds.reduce((a,d)=>a+(+d.qty||0),0);$('#pp-sum').textContent=hasQ&&how==='split'?`数量の合計 ${Math.round(sm*100)/100}${t.unit||''}${Math.abs(sm-+q)>1e-6?`（「${t.name}」の数量 ${q} と合っていません）`:''}`:''};
-  const redraw=()=>{$('#pp-rows').innerHTML=rowsH();prev()};
+  const box=$('#mbox'),fv=(k,i)=>{const v=box.querySelector(`[data-${k}="${i}"]`).value;return v===''?'':+v};
+  const read=()=>Array.from({length:n},(_,i)=>({name:(box.querySelector(`[data-pn="${i}"]`).value.trim()||names[i]),qty:fv('pq',i),work:fv('pw',i),edited:ed.has(i)}));
+  /* 施工日数の初期値：数量を分ける→細別の施工日数（切上げ済み）を数量の割合で振り分け／同じ数量→各下位工程で計算（切上げ）。手で直した欄はそのまま */
+  const fillW=()=>{const ds=read();const free=ds.map((d,i)=>i).filter(i=>!ed.has(i));
+    if(how==='split'&&W!=null){const rest=W-ds.reduce((a,d,i)=>a+(ed.has(i)?(+d.work||0):0),0),al=allocDays(Math.max(0,rest),free.map(i=>ds[i].qty));free.forEach((i,k)=>box.querySelector(`[data-pw="${i}"]`).value=al[k])}
+    else free.forEach(i=>{const D=calcDur(Object.assign({},t,{qty:ds[i].qty},subDurFor(t,ds[i].qty)));box.querySelector(`[data-pw="${i}"]`).value=D.work!=null?D.work:''})};
+  const prev=()=>{const ds=read();ds.forEach((d,i)=>{const x=Object.assign({},t,{qty:d.qty},subDurFor(t,d.qty),d.work!==''?{durSrc:'work',work:d.work}:{});const D=calcDur(x);box.querySelector(`[data-pd="${i}"]`).textContent=D.dur+'日'});
+    const sm=ds.reduce((a,d)=>a+(+d.qty||0),0),sw=ds.reduce((a,d)=>a+(+d.work||0),0);
+    $('#pp-sum').innerHTML=(hasQ&&how==='split'?`数量の合計 ${Math.round(sm*100)/100}${esc(t.unit||'')}${Math.abs(sm-+q)>1e-6?`<b class="warnt">（「${esc(t.name)}」の数量 ${esc(q)} と合っていません）</b>`:''}<br>`:'')+
+      (W!=null?`施工日数の合計 ${f2(sw)}日／「${esc(t.name)}」の施工日数 ${W}日（分ける前の数量から算出・端数切上げ）${how==='split'?(Math.abs(sw-W)>1e-9?`<b class="warnt">　差 ${f2(sw-W)}日：合計が ${W}日になるよう各下位工程の日数を調整してください</b>`:'　一致'):''}`:'')};
+  const redraw=()=>{$('#pp-rows').innerHTML=rowsH();ed.clear();fillW();prev()};
   box.onchange=e=>{if(e.target.id==='pp-n'){read().forEach((d,i)=>names[i]=d.name);n=+e.target.value;redraw()}else if(e.target.name==='pp-how'){read().forEach((d,i)=>names[i]=d.name);how=e.target.value;redraw()}};
-  box.oninput=e=>{if(e.target.dataset.pq!=null||e.target.dataset.pn!=null)prev()};
-  prev();
+  box.oninput=e=>{if(e.target.dataset.pw!=null)ed.add(+e.target.dataset.pw);if(e.target.dataset.pq!=null)fillW();if(e.target.dataset.pq!=null||e.target.dataset.pn!=null||e.target.dataset.pw!=null)prev()};
+  fillW();prev();
   $('#pp-c').onclick=closeModal;
   $('#pp-ok').onclick=()=>{const ds=read();closeModal();doMakeSubs(t.id,ds,hasQ?how:'same');toast(`下位工程を${ds.length}つ作りました`)};
 }
@@ -1581,7 +1600,7 @@ function openDetail(id){
   const lks=state.links.filter(l=>l.from===id||l.to===id);
   const S=state.settings;
   const sumW=PP?leafIds(id).reduce((a,x)=>a+(C[x]&&C[x].work!=null?C[x].work:0),0):0,sumD=PP?leafIds(id).reduce((a,x)=>a+(C[x]?C[x].dur:0),0):0;
-  const perUI=PP?`<h3>下位工程</h3><p class="hint">この工程は下位工程 ${kids[id].length}つの合計です：${kids[id].map((x,j)=>`${j+1}. ${esc(x.name)}（${md(C[x.id].ps)}〜${md(C[x.id].pe)}、${C[x.id].dur}日）`).join('　')}。合計 施工日数 ${f2(sumW)}日、暦日数 ${sumD}日（全体の期間 ${c.dur}日）。下位工程の日数・日程は、それぞれの行で設定します。</p><div class="rr"><button class="btn" id="d-peradd">＋下位工程を追加</button><button class="btn" id="d-permerge" title="下位工程を消して、1つ目の下位工程の日程で1本の工程に戻します">下位工程をやめて1本に戻す</button></div>`
+  const perUI=PP?`<h3>下位工程</h3><p class="hint">この工程は下位工程 ${kids[id].length}つの合計です：${kids[id].map((x,j)=>`${j+1}. ${esc(x.name)}（${md(C[x.id].ps)}〜${md(C[x.id].pe)}、${C[x.id].dur}日）`).join('　')}。合計 施工日数 ${f2(sumW)}日、暦日数 ${sumD}日（全体の期間 ${c.dur}日）。${(()=>{const B=baseWork(t);return B==null?'':Math.abs(sumW-B)>1e-9?`<b class="warnt">「${esc(t.name)}」の施工日数（分ける前の数量から・端数切上げ）は ${B}日で、合計と ${f2(sumW-B)}日の差があります。下位工程の日数を調整してください。</b>`:`「${esc(t.name)}」の施工日数（分ける前の数量から・端数切上げ）${B}日と一致しています。`})()}下位工程の日数・日程は、それぞれの行で設定します。</p><div class="rr"><button class="btn" id="d-peradd">＋下位工程を追加</button><button class="btn" id="d-permerge" title="下位工程を消して、1つ目の下位工程の日程で1本の工程に戻します">下位工程をやめて1本に戻す</button></div>`
     :!P&&!t.frame?`<div class="rr"><button class="btn" id="d-persplit" title="この工程の下に下位工程（設置・撤去など）を作り、この工程は合計にします">下位工程を作る…</button></div>`:'';
   openModal(`<h2>${esc(WBS[id])} タスクの詳細</h2>${perUI}
 <div class="g2"><label>${PB?'名称（下位工程。例：設置・撤去）':'名称（工種・種別・細別）'}<input id="d-name" value="${esc(t.name)}"></label><label>担当者<input id="d-who" list="dl-who" value="${esc(t.who)}"></label><label>工程区分（番号）<input id="d-proc" type="number" min="1" step="1" value="${procNum(t.proc)}"></label><label>備考<input id="d-note" value="${esc(t.note)}"></label></div>
