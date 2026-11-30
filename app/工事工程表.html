@@ -538,6 +538,29 @@ const INP = (() => {
     }
     return ['kubun', 'name', 'unit', 'qty', 'tekiyo'].every(k => hd[k]) ? hd : null;
   }
+  /* 鏡（1ページ目）と各ページ上の見出しから、工事情報を読む */
+  const WAREKI = { '令和': 2018, '平成': 1988 };
+  function readKagami(g, K) {
+    const raw = joinLines(g.spans.filter(s => s.text.trim())).split('\n');
+    const isK = raw.some(l => /鏡/.test(l) && /入力データリスト/.test(l));
+    const ymd = (e, y, m, d) => `${WAREKI[e] + +y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const E = '(?:[0-9０-９]+[)）]|$)';
+    for (const l0 of raw) {
+      const r = l0.replace(/[\s　]+/g, ''), l = r.normalize('NFKC');
+      let m;
+      if (!K.jigyo && (m = /事業区分(.+)$/.exec(r))) K.jigyo = m[1];
+      if (!K.kubun && !/工種/.test(r) && (m = /^工事区分(.+)$/.exec(r))) K.kubun = m[1];
+      if (!isK) continue;
+      if (!K.title && (m = /^\s*工事名\s+(.+)$/.exec(l0))) K.title = m[1].trim();
+      if (!K.place && (m = /^\s*工事地名\s+(.+)$/.exec(l0))) K.place = m[1].trim();
+      if (!K.shu && (m = new RegExp('主工種(.+?)' + E).exec(r))) K.shu = m[1];
+      if (!K.office && (m = new RegExp('事務所名(.+?)' + E).exec(r))) K.office = m[1];
+      if (!K.pref && (m = new RegExp('施工県(.+?)' + E).exec(r))) K.pref = m[1];
+      if (!K.ym && (m = /歩掛適用年月(\d{4})年(\d+)月/.exec(l))) K.ym = `${m[1]}${String(m[2]).padStart(2, '0')}01`;
+      if (!K.from && (m = /工期(\d+)日間自(令和|平成)(\d+)年(\d+)月(\d+)日/.exec(l))) { K.days = +m[1]; K.from = ymd(m[2], m[3], m[4], m[5]) }
+      if (K.from && !K.to && (m = /至(令和|平成)(\d+)年(\d+)月(\d+)日/.exec(l))) K.to = ymd(m[1], m[2], m[3], m[4]);
+    }
+  }
   async function parse(pdfjs, data, opts = {}) {
     globalThis.__pdfOPS = pdfjs.OPS;
     const doc = await pdfjs.getDocument(Object.assign({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false }, opts.getDocOpts || {})).promise;
@@ -546,7 +569,9 @@ const INP = (() => {
     await doc.destroy();
     let title = '';
     const entries = []; let isChange = false;
+    const kagami = {};
     for (const g of pages) {
+      readKagami(g, kagami);
       const hd = header(g);
       if (!hd) continue;
       if (!title) { const t = g.spans.find(s => s.yc < hd.kubun.y0 && Math.abs(s.x0 - 84) < 60 && /工事/.test(s.text) && !/工事名|工事区分/.test(s.text)); if (t) title = t.text.trim() }
@@ -593,7 +618,7 @@ const INP = (() => {
       stack.push(it);
       lastSai = it.level === SAIBETSU ? it : null;
     });
-    return { items: items.filter(it => it.level !== COMMENT), isChange, title, pages: pages.length };
+    return { items: items.filter(it => it.level !== COMMENT), isChange, title, pages: pages.length, kagami };
   }
   function toItem(e, geo, isChange) {
     const { cols, ci } = geo;
@@ -861,6 +886,15 @@ function T(id,name,parent,o={}){return Object.assign({id,name,parent,startRule:{
 const ent=(ref,off=1,base='end')=>({ref,base,offset:off});
 const rel=(refs,mode='max')=>({type:'rel',mode,refs:Array.isArray(refs)?refs:[refs]});
 function migrateRule(r){if(r&&r.type==='rel'&&!Array.isArray(r.refs))return{type:'rel',mode:r.mode||'max',refs:r.ref?[{ref:r.ref,base:r.base||'end',offset:+r.offset||0}]:[]};return r}
+/* 整備局コード（国土数値情報 作成機関コード CreatingTypeCd） */
+const KYOKU={81:'北海道開発局',82:'東北地方整備局',83:'関東地方整備局',84:'北陸地方整備局',85:'中部地方整備局',86:'近畿地方整備局',87:'中国地方整備局',88:'四国地方整備局',89:'九州地方整備局',90:'沖縄総合事務局'};
+/* 施工県 → 整備局（県で決まらない場合は工事情報で直す） */
+const PREF_KYOKU=(()=>{const m={81:'北海道',82:'青森県 岩手県 宮城県 秋田県 山形県 福島県',83:'茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 山梨県 長野県',84:'新潟県 富山県 石川県',85:'岐阜県 静岡県 愛知県 三重県',86:'福井県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県',87:'鳥取県 島根県 岡山県 広島県 山口県',88:'徳島県 香川県 愛媛県 高知県',89:'福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県',90:'沖縄県'};
+  const o={};for(const[k,v]of Object.entries(m))for(const p of v.split(' '))o[p]=+k;return o})();
+/* 主たる工種区分 → 準備期間の最低日数（直轄土木工事における適正な工期設定指針）。後片付けは一律20日 */
+const KOSHU_PREP={'河川工事':40,'河川・道路構造物工事':40,'海岸工事':40,'道路改良工事':40,'鋼橋架設工事':90,'PC橋工事':70,'橋梁保全工事':60,'舗装工事（新設）':50,'舗装工事（修繕）':60,'共同溝等工事':80,'トンネル工事':80,'砂防・地すべり等工事':30,'道路維持工事':50,'河川維持工事':30,'電線共同溝工事':90,'ダム工事':90,'その他':30};
+/* 標準工期試算式 T＝A×P^b（T：工期（日）、P：直接工事費（円））の係数。工期設定支援システムが出力した値で確かめたものだけ */
+const KOSHU_AB={'河川工事':{A:11.02,b:0.173}};
 const KOJI0={masterKey:'',place:'',from:'',to:'',rainRate:0.9,jigyo:'',kubun:'',kyokuCode:'',kyokuName:'',taishoName:'',A:'',b:'',yoyu:'',prep:'',clean:''};
 /* 余裕期間・準備工・跡片付け：工事区分のレベルに置く「日数だけの工程」（frame）。
    日数は工事情報（余裕期間・準備工・跡片付け）。雨休率・作業不能期間は使わず暦日で数える。
@@ -2278,8 +2312,16 @@ const bukDays=(t,b)=>+t.qty>0&&+b.daily>0?(+t.qty)*(+b.ratio||1)/(+b.daily):null
 /* ---- 入力データリスト → 工程表のベース ---- */
 const WORKKIND=new Set(['6P','標準','独自','見積','市場']);
 const SUMMARY=/^(直接工事費|共通仮設費|純工事費|現場管理費|工事原価|一般管理費等|工事価格|消費税相当額|工事費計|共通仮設費（率計上）|現場環境改善費（率計上）)$/;
+/* 入力データリストの鏡 → 工事情報 */
+function applyKagami(k){
+  const K=state.settings.koji,set=(f,v)=>{if(v!=null&&v!=='')K[f]=v};
+  set('place',k.place);set('from',k.from);set('to',k.to);set('jigyo',k.jigyo);set('kubun',k.kubun);set('ym',k.ym);
+  const kc=PREF_KYOKU[k.pref];if(kc){K.kyokuCode=String(kc);K.kyokuName=KYOKU[kc]}
+  if(k.shu){K.taishoName=k.shu;const pd=KOSHU_PREP[k.shu]??KOSHU_PREP['その他'];K.prepStd=pd;if(K.prep===''||K.prep==null)K.prep=pd;K.cleanStd=20;if(K.clean===''||K.clean==null)K.clean=20;
+    const ab=KOSHU_AB[k.shu];if(ab){K.A=ab.A;K.b=ab.b}}
+}
 function planFromInp(r,M){
-  const K=state.settings.koji,start=K.from||iso(todayN),tasks=[],idOf=new Map(),st={kubun:0,koshu:0,shubetsu:0,saibetsu:0,buk:0,auto:0,choose:0,none:0};
+  const K=state.settings.koji,start=(r.kagami&&r.kagami.from)||K.from||iso(todayN),tasks=[],idOf=new Map(),st={kubun:0,koshu:0,shubetsu:0,saibetsu:0,buk:0,auto:0,choose:0,none:0};
   for(const it of r.items){
     if(it.level>INP.SAIBETSU)continue;
     const leaf=it.level===INP.SAIBETSU;
@@ -2306,7 +2348,7 @@ function planFromInp(r,M){
     }
     tasks.push(t);
   }
-  return{tasks,st,title:r.title,isChange:r.isChange,pages:r.pages};
+  return{tasks,st,title:r.title,isChange:r.isChange,pages:r.pages,kagami:r.kagami||{}};
 }
 async function openImport(){
   if(!isAdmin())return deny('入力データリストの取り込みは管理者だけができます');
@@ -2344,7 +2386,9 @@ async function openImport(){
 <h3>取り込み方</h3>
 <div class="rr"><label><input type="radio" name="im-mode" value="replace" checked> 今の工程を置き換える</label><label><input type="radio" name="im-mode" value="append"> 今の工程の後ろに追加する</label></div>
 <div class="rr"><label><input type="checkbox" id="im-title"${r.title?' checked':''}> 工事名を「${esc(r.title||'')}」にする</label></div>
-<p class="hint">開始日はいったん全部の細別を工期（自）${state.settings.koji.from?' '+fmt(parse(state.settings.koji.from)):'（未設定のため今日）'}にそろえます。先行・後続は「関連付けモード」でつないでください。</p>`;
+${(()=>{const k=r.kagami||{},kc=PREF_KYOKU[k.pref],L=[['工事地名',k.place],['工期',k.from&&k.to?`${fmt(parse(k.from))}〜${fmt(parse(k.to))}（${k.days||parse(k.to)-parse(k.from)+1}日）`:''],['事業区分',k.jigyo],['工事区分',k.kubun],['主工種（対象工事区分）',k.shu],['整備局',kc?`${kc} ${KYOKU[kc]}（施工県 ${k.pref}）`:''],['歩掛適用年月',k.ym?k.ym.slice(0,4)+'年'+(+k.ym.slice(4,6))+'月':'']].filter(x=>x[1]);
+  return L.length?`<div class="rr"><label><input type="checkbox" id="im-koji" checked> 工事情報を鏡の内容にする</label></div><ul class="hint" style="margin-top:0">${L.map(([a,b])=>`<li>${esc(a)}：${esc(b)}</li>`).join('')}</ul>`:''})()}
+<p class="hint">開始日はいったん全部の細別を工期（自）${r.kagami&&r.kagami.from?' '+fmt(parse(r.kagami.from)):state.settings.koji.from?' '+fmt(parse(state.settings.koji.from)):'（未設定のため今日）'}にそろえます。先行・後続は「関連付けモード」でつないでください。</p>`;
       const shade=()=>{const on=new Set([...document.querySelectorAll('#im-roots [data-root]')].filter(x=>x.checked).map(x=>x.dataset.root));for(const tr of document.querySelectorAll('#im-tbl tr[data-r]'))tr.style.opacity=on.has(tr.dataset.r)?1:.35};
       $('#im-roots').onchange=shade;shade();
       $('#im-ok').disabled=false;
@@ -2355,7 +2399,8 @@ async function openImport(){
     const on=new Set([...document.querySelectorAll('#im-roots [data-root]')].filter(x=>x.checked).map(x=>x.dataset.root));
     const add=plan.tasks.filter(t=>on.has(t.__root));for(const t of plan.tasks)delete t.__root;
     if(!add.length){$('#im-msg').textContent='取り込む範囲を1つ以上選んでください';return}
-    mutate(()=>{if(md==='replace'){state.tasks=add;state.links=[]}else state.tasks.push(...add);if(setT&&plan.title)state.title=plan.title;ensureFrame();sel=null});
+    const useK=$('#im-koji')?.checked,kg=plan.kagami||{};
+    mutate(()=>{if(md==='replace'){state.tasks=add;state.links=[]}else state.tasks.push(...add);if(setT&&plan.title)state.title=plan.title;if(useK)applyKagami(kg);ensureFrame();sel=null});
     R=null;closeModal();renderAll();requestAnimationFrame(goStart);toast(`${add.length}行を取り込みました（Ctrl+S で保存）`);
   };
 }
@@ -2393,23 +2438,24 @@ function openKoji(){
   openModal(`<h2>工事情報</h2>
 <div class="g2">${f('title','工事名',state.title)}${f('place','工事地名',K.place)}</div>
 <div class="g2" style="margin-top:8px">${f('from','工期（自）',K.from,'date')}${f('to','工期（至）',K.to,'date')}<label>工期日数<input id="k-days" value="${k1!=null&&k2!=null?(k2-k1+1)+'日':''}" disabled></label>${f('rate','雨休率（既定）',K.rainRate,'number',' step="any" min="0"')}</div>
-<div class="g2" style="margin-top:8px">${f('jigyo','事業区分',K.jigyo)}${f('kubun','工事区分',K.kubun)}${f('kyokuCode','整備局コード',K.kyokuCode)}${f('kyokuName','整備局',K.kyokuName)}</div>
+<div class="g2" style="margin-top:8px">${f('jigyo','事業区分',K.jigyo)}${f('kubun','工事区分',K.kubun)}<label>整備局<select id="k-kyoku"${dis}><option value=""></option>${Object.entries(KYOKU).map(([c,n])=>`<option value="${c}"${String(K.kyokuCode)===c?' selected':''}>${c} ${n}</option>`).join('')}</select></label></div>
 <h3>対象工事区分</h3>
-<div class="g2">${f('taishoName','名称',K.taishoName)}${f('A','係数 A',K.A,'number',' step="any"')}${f('b','係数 b',K.b,'number',' step="any"')}${f('yoyu','余裕期間（日）',K.yoyu,'number')}${f('prep','準備工（日）',K.prep,'number')}${f('clean','跡片付け（日）',K.clean,'number')}</div>
+<div class="g2">${f('taishoName','名称（主工種）',K.taishoName,'text',' list="k-koshu"')}<datalist id="k-koshu">${Object.keys(KOSHU_PREP).map(x=>`<option value="${esc(x)}">`).join('')}</datalist>${f('A','係数 A',K.A,'number',' step="any"')}${f('b','係数 b',K.b,'number',' step="any"')}${f('yoyu','余裕期間（日）',K.yoyu,'number')}${f('prep','準備工（日）',K.prep,'number')}${f('clean','跡片付け（日）',K.clean,'number')}</div>
 ${ad?`<div class="rr"><label><input type="checkbox" id="k-frame"${state.tasks.filter(t=>t.frame).length<3?' checked':''}> 余裕期間・準備工・跡片付けの工程を工事区分のレベルに置く（先頭に余裕期間・準備工、最後に跡片付け。日数は上の値、雨休率・作業不能期間は使いません）</label></div>`:''}
 <h3>日当りマスタ</h3>
 <div class="g2"><label>使う年度<select id="k-master"${dis}><option value="">最新の年度（自動）</option></select></label></div>
-<p class="hint">雨休率は、施工日数に対して見込む雨天・休日の割合です（例：0.9 → 施工日数10日に対し雨休9日）。タスクごとに変える場合は、そのタスクの詳細設定で入力します。対象工事区分の項目は、XMLへの出力用に保持します。</p>
+<p class="hint">雨休率は、施工日数に対して見込む雨天・休日の割合です（例：0.9 → 施工日数10日に対し雨休9日）。タスクごとに変える場合は、そのタスクの詳細設定で入力します。対象工事区分は主たる工種区分（入力データリストの鏡の「主工種」）で、準備期間の最低日数が決まります。係数A・bは標準工期試算式 T＝A×P^b（T：工期の日数、P：直接工事費（円））の係数で、システムが過去の同種工事と工期日数を比べるときに使います。どちらもXMLへの出力用に保持します。</p>
 ${ad?'':'<p class="hint">工事情報の変更は管理者だけができます。</p>'}
 <p class="msg" id="k-msg"></p>
 <div class="mf"><span class="sp"></span><button class="btn" id="k-c">閉じる</button>${ad?'<button class="btn pri" id="k-ok">反映</button>':''}</div>`);
   const g=k=>$('#k-'+k);
   masterList().then(L=>{const s0=g('master');if(!s0)return;s0.innerHTML='<option value="">最新の年度（自動）</option>'+L.map(x=>`<option value="${esc(x.key)}"${x.key===K.masterKey?' selected':''}>${esc(x.key)}</option>`).join('')});
-  $('#mbox').oninput=()=>{const a=parse(g('from').value),b=parse(g('to').value);g('days').value=a!=null&&b!=null?(b-a+1)+'日':''};
+  $('#mbox').oninput=e=>{const a=parse(g('from').value),b=parse(g('to').value);g('days').value=a!=null&&b!=null?(b-a+1)+'日':'';
+    if(e&&e.target===g('taishoName')){const n=g('taishoName').value.trim(),ab=KOSHU_AB[n];if(ab){g('A').value=ab.A;g('b').value=ab.b}if(KOSHU_PREP[n]!=null&&g('prep').value==='')g('prep').value=KOSHU_PREP[n]}};
   g('c').onclick=closeModal;
   if(ad)g('ok').onclick=()=>{const a=parse(g('from').value),b=parse(g('to').value);if(a!=null&&b!=null&&b<a){g('msg').textContent='工期（至）が工期（自）より前になっています';return}
     const num=id=>g(id).value===''?'':+g(id).value;
-    mutate(()=>{state.title=g('title').value.trim();Object.assign(K,{place:g('place').value.trim(),from:g('from').value,to:g('to').value,rainRate:g('rate').value===''?0:+g('rate').value,jigyo:g('jigyo').value.trim(),kubun:g('kubun').value.trim(),kyokuCode:g('kyokuCode').value.trim(),kyokuName:g('kyokuName').value.trim(),taishoName:g('taishoName').value.trim(),A:num('A'),b:num('b'),prep:num('prep'),clean:num('clean'),yoyu:num('yoyu'),masterKey:g('master').value});if(g('frame')&&g('frame').checked)ensureFrame()});
+    mutate(()=>{state.title=g('title').value.trim();Object.assign(K,{place:g('place').value.trim(),from:g('from').value,to:g('to').value,rainRate:g('rate').value===''?0:+g('rate').value,jigyo:g('jigyo').value.trim(),kubun:g('kubun').value.trim(),kyokuCode:g('kyoku').value,kyokuName:KYOKU[g('kyoku').value]||'',taishoName:g('taishoName').value.trim(),A:num('A'),b:num('b'),prep:num('prep'),clean:num('clean'),yoyu:num('yoyu'),masterKey:g('master').value});if(g('frame')&&g('frame').checked)ensureFrame()});
     R=null;closeModal();renderAll();toast('工事情報を反映しました')};
 }
 /* ---------- 工程計画作成支援システムのXMLの読み込み（照合用・既存の工程の取り込み） ----------
@@ -2569,7 +2615,7 @@ function buildKoteiXml(fileName){
     return E('期間',[E('開始',dn(s0)),E('日数',r2(days)),E('加算',''),E('班数',String(c.work==null?1:(c.pt||1))),E('クリ',''),E('日補',''),E('雨休',c.rain?String(c.rain):'',{N:''}),E('他',oth>0?String(oth):''),E('終了',dn(c.pe)),
       E('接続点',String(cn?cn.pt:1)),E('接続日',String(cn?cn.off:1)),...(cn?[E('接続',`${cn.k.no},${cn.k.per}`)]:[]),...(ch?[E('接続子',ch)]:[])],{番号:String(i)})};
   /* 歩掛適用年月が空のとき：工程表の中の他の歩掛の年月 → 日当りマスタの年度（令和N年度→N+2018年4月） → 工期（自）の月 */
-  const YM0=(()=>{for(const t of state.tasks){for(const b of t.buk||[])if(b.ym)return String(b.ym);for(const h of (t.xml&&t.xml.hdr)||[])if(h.ym)return String(h.ym)}
+  const YM0=(()=>{if(K.ym)return String(K.ym);for(const t of state.tasks){for(const b of t.buk||[])if(b.ym)return String(b.ym);for(const h of (t.xml&&t.xml.hdr)||[])if(h.ym)return String(h.ym)}
     const m=/R0*(\d+)|令和0*(\d+)/.exec(K.masterKey||'');if(m)return`${2018+ +(m[1]||m[2])}0401`;const[y,mo]=ymd(f0);return`${y}${String(mo).padStart(2,'0')}01`})();
   const bukEl=(b,no,q)=>{const sd=+b.daily>0&&+q>0?String(Math.round(+q*(+b.ratio||1)/+b.daily*1e8)/1e8):'INF';
     return E('体系',[E('名称',b.name||''),E('単位',b.unit||''),E('数量',String(b.qty??1)),...((b.conds||[]).length?[E('施工条件',b.conds.map(([k,v])=>v===''?k:`${k}=${v}`).join('; '))]:[]),
@@ -2614,10 +2660,10 @@ async function saveXmlFile(name,make){
 async function exportKoteiXml(){
   const base=(state.title||'工程表').replace(/[\\/:*?"<>|]/g,'_'),name=`工程計画情報(${base}).XML`;
   /* 鏡ブロックの必須項目：空のままだとシステムで「Parser error.」になる */
-  {const K=state.settings.koji,miss=[['from','工期（自）'],['jigyo','事業区分'],['kubun','工事区分'],['kyokuCode','整備局コード'],['kyokuName','整備局'],['taishoName','対象工事区分の名称'],['A','係数 A'],['b','係数 b']].filter(([k])=>K[k]===''||K[k]==null||(typeof K[k]==='number'&&!isFinite(K[k]))).map(x=>x[1]);
+  {const K=state.settings.koji,miss=[['from','工期（自）'],['jigyo','事業区分'],['kubun','工事区分'],['kyokuCode','整備局'],['taishoName','対象工事区分の名称（主工種）'],['A','係数 A'],['b','係数 b']].filter(([k])=>K[k]===''||K[k]==null||(typeof K[k]==='number'&&!isFinite(K[k]))).map(x=>x[1]);
     if(!state.title)miss.unshift('工事名');
     if(miss.length){openModal(`<h2>XMLを書き出す前に</h2><p>工事情報の次の項目が空です。空のままのXMLは工程計画作成支援システムで読み込めないため、先に入力してください。</p><ul class="hint">${miss.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
-<p class="hint">例（近畿・河川）：事業区分 河川改修、工事区分 築堤･護岸、整備局コード 86、整備局 近畿地方整備局、対象工事区分 河川工事、A 11.02、b 0.173</p>
+<p class="hint">入力データリストの鏡から取り込むと、係数A・b以外は自動で入ります。係数A・bは標準工期試算式 T＝A×P^b（T：工期の日数、P：直接工事費）の係数で、主工種が河川工事なら A 11.02、b 0.173 が入ります。</p>
 <div class="mf"><span class="sp"></span><button class="btn" id="xm-no">閉じる</button><button class="btn pri" id="xm-k">工事情報を開く</button></div>`);$('#xm-no').onclick=closeModal;$('#xm-k').onclick=()=>{closeModal();openKoji()};return}}
   let r;try{r=buildKoteiXml(name)}catch(err){toast('XMLを書き出せませんでした：'+(err.message||err));return}
   /* 中の「ファイル名」は保存した名前にする（保存画面で名前を変えたとき） */

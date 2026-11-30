@@ -185,6 +185,29 @@ const INP = (() => {
     }
     return ['kubun', 'name', 'unit', 'qty', 'tekiyo'].every(k => hd[k]) ? hd : null;
   }
+  /* 鏡（1ページ目）と各ページ上の見出しから、工事情報を読む */
+  const WAREKI = { '令和': 2018, '平成': 1988 };
+  function readKagami(g, K) {
+    const raw = joinLines(g.spans.filter(s => s.text.trim())).split('\n');
+    const isK = raw.some(l => /鏡/.test(l) && /入力データリスト/.test(l));
+    const ymd = (e, y, m, d) => `${WAREKI[e] + +y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const E = '(?:[0-9０-９]+[)）]|$)';
+    for (const l0 of raw) {
+      const r = l0.replace(/[\s　]+/g, ''), l = r.normalize('NFKC');
+      let m;
+      if (!K.jigyo && (m = /事業区分(.+)$/.exec(r))) K.jigyo = m[1];
+      if (!K.kubun && !/工種/.test(r) && (m = /^工事区分(.+)$/.exec(r))) K.kubun = m[1];
+      if (!isK) continue;
+      if (!K.title && (m = /^\s*工事名\s+(.+)$/.exec(l0))) K.title = m[1].trim();
+      if (!K.place && (m = /^\s*工事地名\s+(.+)$/.exec(l0))) K.place = m[1].trim();
+      if (!K.shu && (m = new RegExp('主工種(.+?)' + E).exec(r))) K.shu = m[1];
+      if (!K.office && (m = new RegExp('事務所名(.+?)' + E).exec(r))) K.office = m[1];
+      if (!K.pref && (m = new RegExp('施工県(.+?)' + E).exec(r))) K.pref = m[1];
+      if (!K.ym && (m = /歩掛適用年月(\d{4})年(\d+)月/.exec(l))) K.ym = `${m[1]}${String(m[2]).padStart(2, '0')}01`;
+      if (!K.from && (m = /工期(\d+)日間自(令和|平成)(\d+)年(\d+)月(\d+)日/.exec(l))) { K.days = +m[1]; K.from = ymd(m[2], m[3], m[4], m[5]) }
+      if (K.from && !K.to && (m = /至(令和|平成)(\d+)年(\d+)月(\d+)日/.exec(l))) K.to = ymd(m[1], m[2], m[3], m[4]);
+    }
+  }
   async function parse(pdfjs, data, opts = {}) {
     globalThis.__pdfOPS = pdfjs.OPS;
     const doc = await pdfjs.getDocument(Object.assign({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false }, opts.getDocOpts || {})).promise;
@@ -193,7 +216,9 @@ const INP = (() => {
     await doc.destroy();
     let title = '';
     const entries = []; let isChange = false;
+    const kagami = {};
     for (const g of pages) {
+      readKagami(g, kagami);
       const hd = header(g);
       if (!hd) continue;
       if (!title) { const t = g.spans.find(s => s.yc < hd.kubun.y0 && Math.abs(s.x0 - 84) < 60 && /工事/.test(s.text) && !/工事名|工事区分/.test(s.text)); if (t) title = t.text.trim() }
@@ -240,7 +265,7 @@ const INP = (() => {
       stack.push(it);
       lastSai = it.level === SAIBETSU ? it : null;
     });
-    return { items: items.filter(it => it.level !== COMMENT), isChange, title, pages: pages.length };
+    return { items: items.filter(it => it.level !== COMMENT), isChange, title, pages: pages.length, kagami };
   }
   function toItem(e, geo, isChange) {
     const { cols, ci } = geo;
