@@ -91,5 +91,26 @@ const KXML = (() => {
     w(rootEl, 0);
     return out.join('\r\n') + '\r\n';
   }
-  return { parse, decode, write };
+  /* 文字列 → Shift_JIS（Windows-31J）のバイト列。表はブラウザの Shift_JIS デコーダから作る。
+     Shift_JIS に無い文字は「？」にして、その文字を bad に集める */
+  let SJ = null;
+  const ALIAS = { '\u301C': '\uFF5E', '\u2212': '\uFF0D', '\u2016': '\u2225', '\u00A2': '\uFFE0', '\u00A3': '\uFFE1', '\u00AC': '\uFFE2', '\u2014': '\u2015' };
+  function sjisMap() {
+    if (SJ) return SJ;
+    SJ = new Map(); const dec = new TextDecoder('shift_jis');
+    for (let b = 0xA1; b <= 0xDF; b++) SJ.set(dec.decode(new Uint8Array([b])), [b]);
+    for (let h = 0x81; h <= 0xFC; h++) { if (h > 0x9F && h < 0xE0) continue;
+      for (let l = 0x40; l <= 0xFC; l++) { if (l === 0x7F) continue; const c = dec.decode(new Uint8Array([h, l]));
+        if (c.length === 1 && c !== '�' && !SJ.has(c)) SJ.set(c, [h, l]) } }
+    return SJ;
+  }
+  function encodeSjis(str) {
+    const m = sjisMap(), out = [], bad = new Set();
+    for (const c of str) { const u = c.codePointAt(0);
+      if (u < 0x80) { out.push(u); continue }
+      const v = m.get(c) || m.get(ALIAS[c] || '') || m.get(c.normalize('NFKC').length === 1 ? c.normalize('NFKC') : '');
+      if (v) out.push(...v); else { bad.add(c); out.push(0x81, 0x48) } }
+    return { bytes: new Uint8Array(out), bad: [...bad] };
+  }
+  return { parse, decode, write, encodeSjis };
 })();

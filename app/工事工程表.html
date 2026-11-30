@@ -802,7 +802,28 @@ const KXML = (() => {
     w(rootEl, 0);
     return out.join('\r\n') + '\r\n';
   }
-  return { parse, decode, write };
+  /* 文字列 → Shift_JIS（Windows-31J）のバイト列。表はブラウザの Shift_JIS デコーダから作る。
+     Shift_JIS に無い文字は「？」にして、その文字を bad に集める */
+  let SJ = null;
+  const ALIAS = { '\u301C': '\uFF5E', '\u2212': '\uFF0D', '\u2016': '\u2225', '\u00A2': '\uFFE0', '\u00A3': '\uFFE1', '\u00AC': '\uFFE2', '\u2014': '\u2015' };
+  function sjisMap() {
+    if (SJ) return SJ;
+    SJ = new Map(); const dec = new TextDecoder('shift_jis');
+    for (let b = 0xA1; b <= 0xDF; b++) SJ.set(dec.decode(new Uint8Array([b])), [b]);
+    for (let h = 0x81; h <= 0xFC; h++) { if (h > 0x9F && h < 0xE0) continue;
+      for (let l = 0x40; l <= 0xFC; l++) { if (l === 0x7F) continue; const c = dec.decode(new Uint8Array([h, l]));
+        if (c.length === 1 && c !== '�' && !SJ.has(c)) SJ.set(c, [h, l]) } }
+    return SJ;
+  }
+  function encodeSjis(str) {
+    const m = sjisMap(), out = [], bad = new Set();
+    for (const c of str) { const u = c.codePointAt(0);
+      if (u < 0x80) { out.push(u); continue }
+      const v = m.get(c) || m.get(ALIAS[c] || '') || m.get(c.normalize('NFKC').length === 1 ? c.normalize('NFKC') : '');
+      if (v) out.push(...v); else { bad.add(c); out.push(0x81, 0x48) } }
+    return { bytes: new Uint8Array(out), bad: [...bad] };
+  }
+  return { parse, decode, write, encodeSjis };
 })();
 
 </script>
@@ -2507,6 +2528,44 @@ function xmlToPlan(M){
   st.unplaced=sched.filter(([x,p])=>(!p||p.end==null)&&!(x.xml&&x.xml.noHist&&x.xml.lv<4)).map(([x])=>x.name);
   return{title:K.name,koji,periods,tasks,links,st,ref,f0};
 }
+/* システムの初期出力（何も触っていないXML）から、工事情報と歩掛の枝番だけを今の工程に足す。
+   細別の照合：工種〜細別の名称＋規格（続けて同じ名前の段は1つにまとめ、下から3段）。合わなければ細別の名称＋規格だけで1件に決まるもの。
+   歩掛の照合：同じ細別の中でコードが同じもの。同じコードが複数あれば条件（J条件の回答）が多く合うもの、同点なら並び順 */
+function xmlInfoPlan(M){
+  const K=M.kagami,nk=(n,sp)=>INP.norm(n)+'|'+INP.norm(sp||'');
+  const chain=a=>{const o=[];for(const x of a)if(!o.length||o[o.length-1]!==x)o.push(x);return o.slice(-3).join('>')};
+  /* XMLの細別（歩掛を持つ段） */
+  const xl=[];const walk=(n,path,pn)=>{const p=[...path,nk(n.name,n.spec)],q=[...pn,INP.norm(n.name)];const L6=n.children.filter(c=>(c.level||0)>=5&&c.code);
+    if(L6.length)xl.push({n,k:[chain(p),p[p.length-1],chain(q),q[q.length-1]],L6});for(const c of n.children)if((c.level||0)<=4)walk(c,p,q)};
+  for(const n of M.nodes)walk(n,[],[]);
+  /* 照合の段階：①工種〜細別の名称＋規格 ②細別の名称＋規格 ③工種〜細別の名称だけ ④細別の名称だけ（②〜④は候補が1件に決まるときだけ） */
+  const idx=[0,1,2,3].map(i=>{const m=new Map();for(const x of xl){const k=x.k[i];(m.get(k)||m.set(k,[]).get(k)).push(x)}return m});
+  /* こちらの細別（歩掛を持つタスク） */
+  const used=new Set(),hits=[],noLeaf=[],noBuk=[];let nb=0;
+  const tmap=new Map(state.tasks.map(t=>[t.id,t]));
+  for(const t of state.tasks){if(!(t.buk||[]).some(b=>b.code))continue;
+    const a=[],an=[];let x=t;while(x&&!x.frame){a.unshift(nk(x.name,x.spec));an.unshift(INP.norm(x.name));x=x.parent?tmap.get(x.parent):null}
+    const ks=[chain(a),a[a.length-1],chain(an),an[an.length-1]];let c=[];
+    for(let i=0;i<4&&!c.length;i++){const o=(idx[i].get(ks[i])||[]).filter(y=>!used.has(y)&&t.buk.some(b=>y.L6.some(z=>z.code===b.code)));if(i===0||o.length===1)c=o}
+    if(!c.length){noLeaf.push(t.name+(t.spec?'（'+t.spec+'）':''));continue}
+    const X=c[0];used.add(X);const left=X.L6.slice();
+    for(const b of t.buk){if(!b.code)continue;nb++;
+      const jv=new Set((b.conds||[]).map(([,v])=>INP.norm(v)));
+      let best=null,bs=-1;for(const y of left){if(y.code!==b.code)continue;const sc=y.J.filter(([,v])=>jv.has(INP.norm(v))).length;if(sc>bs){bs=sc;best=y}}
+      if(!best){noBuk.push(`${t.name}：${b.code} ${b.name}`);continue}
+      left.splice(left.indexOf(best),1);hits.push({b,eda:best.eda,ym:best.tekiyoYM})}}
+  const info={kyokuCode:K.kyokuCode,kyokuName:K.kyokuName,taishoName:K.taishoName,A:K.A,b:K.b,prepStd:K.prep,cleanStd:K.clean,rainRate:K.rainRate,jigyo:K.jigyo,kubun:K.kubun,place:K.place,from:K.from,to:K.to};
+  return{info,hits,nb,noLeaf,noBuk,xmlLeaf:xl.length,xmlUnused:xl.filter(x=>!used.has(x)).length};
+}
+function applyXmlInfo(P,opt){
+  const K=state.settings.koji,I=P.info,has=v=>v!=null&&v!=='';
+  for(const k of ['kyokuCode','kyokuName','taishoName','A','b'])if(has(I[k]))K[k]=I[k];
+  if(has(I.prepStd)){K.prepStd=I.prepStd;if(!has(K.prep))K.prep=I.prepStd}
+  if(has(I.cleanStd)){K.cleanStd=I.cleanStd;if(!has(K.clean))K.clean=I.cleanStd}
+  for(const k of ['jigyo','kubun','place','from','to'])if(has(I[k])&&!has(K[k]))K[k]=I[k];
+  if(opt.rain&&has(I.rainRate))K.rainRate=I.rainRate;
+  for(const h of P.hits){h.b.eda=h.eda;if(h.ym)h.b.ym=h.ym}
+}
 /* 取り込んだ後、アプリで計算した日程とXMLの開始・終了を通し日番号で比べる */
 function xmlCompare(ref,f0){const out=[];for(const id in ref){const c=C[id],r=ref[id];if(!c)continue;
   /* XMLは作業不能期間の中の日を開始にして期間明けから施工する。作業できる最初の日にそろえて比べる */
@@ -2517,16 +2576,33 @@ function openXmlImport(){
   let plan=null;
   openModal(`<h2>工程計画作成支援システムのXMLを読み込む</h2>
 <p class="hint">工程計画作成支援システムが書き出したXML（工程計画情報）から、工事情報・作業不能期間・工事区分〜細別・歩掛・日数・接続を読み取り、今の工程表と置き換えます（元に戻すこともできます）。読み込んだ後、このアプリで計算した日程とXMLの開始・終了を比べた結果を表示します。</p>
+<div class="rr"><label><input type="radio" name="xi-mode" value="info" checked> 工事情報と歩掛の枝番だけ取り込む（工程はそのまま）</label></div>
+<div class="rr"><label><input type="radio" name="xi-mode" value="plan"> XMLから工程を作る（今の工程と置き換える）</label></div>
+<p class="hint">「工事情報と歩掛の枝番だけ」は、入力データリストから作った工程に、システムでしか分からない値（整備局・対象工事区分・係数A・b・準備・後片付・歩掛の枝番）を足す使い方です。工程計画作成支援システムに積算データを読み込んだだけの、何も触っていないXMLを選んでください。</p>
 <div class="rr"><input type="file" id="xi-file" accept=".xml,.XML,application/xml,text/xml"></div>
 <div id="xi-pv"></div><p class="msg" id="xi-msg"></p>
 <div class="mf"><span class="sp"></span><button class="btn" id="xi-c">閉じる</button><button class="btn pri" id="xi-ok" disabled>読み込む</button></div>`,true);
   $('#xi-c').onclick=closeModal;
-  $('#xi-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#xi-ok').disabled=true;$('#xi-msg').textContent='';$('#xi-pv').innerHTML='';
-    try{const M=KXML.parse(await f.arrayBuffer());plan=xmlToPlan(M);const K=M.kagami,S=plan.st;
+  let XM=null,IP=null;const mode=()=>document.querySelector('input[name=xi-mode]:checked').value;
+  const showInfo=()=>{IP=xmlInfoPlan(XM);const I=IP.info,K=state.settings.koji,v=x=>x==null||x===''?'（空）':x;
+    $('#xi-pv').innerHTML=`<h3>工事情報</h3><table class="pt"><tbody><tr><td><small>項目</small></td><td><small>今</small></td><td><small>XML</small></td></tr>${[['整備局',`${v(K.kyokuCode)} ${K.kyokuName||''}`,`${v(I.kyokuCode)} ${I.kyokuName||''}`],['対象工事区分',v(K.taishoName),v(I.taishoName)],['係数 A',v(K.A),v(I.A)],['係数 b',v(K.b),v(I.b)],['準備（標準）',v(K.prepStd??K.prep),v(I.prepStd)],['後片付（標準）',v(K.cleanStd??K.clean),v(I.cleanStd)],['雨休率',v(K.rainRate),v(I.rainRate)]].map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td${String(r[1])!==String(r[2])?' style="font-weight:600"':''}>${esc(r[2])}</td></tr>`).join('')}</tbody></table>
+<div class="rr"><label><input type="checkbox" id="xi-rain"> 雨休率もXMLの値にする</label></div>
+<p class="hint">工事名・工事地名・工期・事業区分・工事区分は、今が空のときだけXMLの値を入れます。準備工・跡片付けの工程の日数は変えません（空のときだけ標準の日数を入れます）。</p>
+<h3>歩掛の枝番</h3><p>コードのある歩掛 ${IP.nb}件のうち、枝番が分かったもの ${IP.hits.length}件。</p>
+${IP.noLeaf.length?`<p class="hint">XMLで対応する細別（コードのある歩掛を持つもの）が見つからなかった細別 ${IP.noLeaf.length}件：${esc(IP.noLeaf.slice(0,15).join('、'))}${IP.noLeaf.length>15?' ほか':''}</p>`:''}
+${IP.noBuk.length?`<p class="hint">細別は見つかったがコードが合わなかった歩掛 ${IP.noBuk.length}件：${esc(IP.noBuk.slice(0,15).join('、'))}${IP.noBuk.length>15?' ほか':''}</p>`:''}`};
+  document.querySelectorAll('input[name=xi-mode]').forEach(r=>r.onchange=()=>{if(XM)$('#xi-file').onchange({target:{files:[null]},again:true})});
+  $('#xi-file').onchange=async e=>{const f=e.target.files[0];if(!f&&!(e.again&&XM))return;$('#xi-ok').disabled=true;$('#xi-msg').textContent='';$('#xi-pv').innerHTML='';
+    try{const M=f?KXML.parse(await f.arrayBuffer()):XM;XM=M;
+      if(mode()==='info'){showInfo();$('#xi-ok').disabled=false;return}
+      plan=xmlToPlan(M);const K=M.kagami,S=plan.st;
       $('#xi-pv').innerHTML=`<p><b>${esc(K.name)}</b>　${esc(K.place)}　工期 ${esc(K.from)}〜${esc(K.to)}（${K.days??''}日）　雨休率 ${K.rainRate??''}</p>
 <p class="hint">体系 ${S.nodes}件（細別 ${S.leaf}件、うち期間で分けた下位工程 ${S.subs}件）／歩掛 ${S.buk}件／接続 ${S.conn}件／日数だけの工程 ${S.frames}件／作業不能期間 ${plan.periods.length}件（${esc(plan.periods.map(x=>x.name).join('、'))}）</p>`;
       $('#xi-ok').disabled=false}catch(err){$('#xi-msg').textContent='読み込めませんでした：'+(err.message||err)}};
-  $('#xi-ok').onclick=()=>{if(!plan)return;const P=plan;
+  $('#xi-ok').onclick=()=>{
+    if(mode()==='info'){if(!IP)return;const P=IP,rain=$('#xi-rain')?.checked;mutate(()=>applyXmlInfo(P,{rain}));closeModal();renderAll();
+      toast(`工事情報と歩掛の枝番 ${P.hits.length}件を取り込みました`);return}
+    if(!plan)return;const P=plan;
     mutate(()=>{state.title=P.title||state.title;state.settings.koji=P.koji;state.settings.periods=P.periods;state.tasks=P.tasks;state.links=P.links;sel=null});
     const diff=xmlCompare(P.ref,P.f0),n=Object.keys(P.ref).length;
     openModal(`<h2>XMLを読み込みました</h2>
@@ -2647,15 +2723,18 @@ function buildKoteiXml(fileName){
 }
 /* XMLの保存：保存先と名前を選ぶ画面を出す（Edge・Chrome）。最初は共有フォルダから開き、次からは前回選んだ場所。
    選ぶ画面が使えないときはブラウザのダウンロード（既定のダウンロードフォルダ）に保存する */
+/* 試験用（?testfs=opfs のときだけ）：工程のデータを外から見られるようにする */
+if(new URLSearchParams(location.search).get('testfs')==='opfs')window.__app={get state(){return state}};
 async function saveXmlFile(name,make){
-  const blob=n=>new Blob([make(n)],{type:'application/xml'});
+  /* 宣言どおり Shift_JIS で書く（UTF-8 のままだとシステムは「Parser error.」、Edge は「Encoding error」になる） */
+  let bad=[];const blob=n=>{const e=KXML.encodeSjis(make(n));bad=e.bad;return new Blob([e.bytes],{type:'application/xml'})};
   if(window.showSaveFilePicker&&(new URLSearchParams(location.search).get('testfs')!=='opfs'||window.__mockSave)){
     const opt={id:'koji-xml',suggestedName:name,types:[{description:'工程計画情報（XML）',accept:{'application/xml':['.XML','.xml']}}]};
     try{const h=await window.showSaveFilePicker(Object.assign({startIn:FS.root||'documents'},opt)).catch(e=>{if(e&&e.name==='AbortError')throw e;return window.showSaveFilePicker(opt)});
-      const w=await h.createWritable();await w.write(blob(h.name));await w.close();return{where:h.name}}
+      const w=await h.createWritable();await w.write(blob(h.name));await w.close();return{where:h.name,bad}}
     catch(e){if(e&&e.name==='AbortError')return null;toast('保存先を選ぶ画面が使えないため、ダウンロードフォルダに保存します')}}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob(name));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
-  return{where:name,dl:true};
+  return{where:name,dl:true,bad};
 }
 async function exportKoteiXml(){
   const base=(state.title||'工程表').replace(/[\\/:*?"<>|]/g,'_'),name=`工程計画情報(${base}).XML`;
@@ -2669,7 +2748,7 @@ async function exportKoteiXml(){
   /* 中の「ファイル名」は保存した名前にする（保存画面で名前を変えたとき） */
   const sv=await saveXmlFile(name,n=>n===name?r.xml:buildKoteiXml(n).xml);if(!sv){toast('XMLの書き出しをやめました');return}
   const R2=r.rep,li=a=>a.map(x=>`<li>${esc(x)}</li>`).join('');
-  openModal(`<h2>XMLを書き出しました</h2><p>${esc(sv.where)}${sv.dl?'（ブラウザのダウンロードフォルダ）':''}　工程（レベル4）${r.count.l4}件、接続 ${r.count.conn}件。</p>
+  openModal(`<h2>XMLを書き出しました</h2><p>${esc(sv.where)}${sv.dl?'（ブラウザのダウンロードフォルダ）':''}　工程（レベル4）${r.count.l4}件、接続 ${r.count.conn}件。</p>${sv.bad&&sv.bad.length?`<p class="msg">Shift_JIS で書けない文字があったため「？」に置き換えました：${esc(sv.bad.join(' '))}</p>`:''}
 ${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
 ${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
