@@ -469,7 +469,19 @@ const rateOf=t=>{const v=t.rainRate;return v===''||v==null||!isFinite(+v)?(+stat
 function bukOf(t){if(t.buk&&t.buk.length)return t.buk;const P=t.bukUse&&byId[t.parent];if(!P||!(P.buk||[]).length)return[];return P.buk.map((b,i)=>Object.assign({},b,{use:t.bukUse?!!t.bukUse[i]:!!b.use}))}
 const subP=t=>{const k=t&&kids[t.id];return!!(k&&k.length&&k.some(x=>Array.isArray(x.bukUse)))};
 /* Excel の ROUND(x,0) と同じ四捨五入（浮動小数の誤差を先に丸める） */
-const xround=x=>Math.round(Math.round(x*1e6)/1e6);
+const xround=x=>Math.round(Math.round(x*1e6)/1e6),xceil=x=>Math.ceil(Math.round(x*1e6)/1e6);
+/* 親の暦日数（分ける前の細別の施工日数から出したもの）を下位工程に配分する。
+   条件：下位工程が全部「施工日数を入力」で、その合計が親の施工日数（切り上げ済み）と同じ。
+   配分：各下位工程の 施工日数×(1＋雨休率)÷班数 の割合で最大剰余法（各1日以上） */
+function subDist(P){
+  if(!subP(P))return null;const K=kids[P.id];if(!K.every(x=>x.durSrc==='work'&&+x.work>0))return null;
+  const B=calcDur(Object.assign({},P,{bukUse:undefined}));if(B.work==null||B.raw==null)return null;
+  const sw=K.reduce((a,x)=>a+(+x.work),0);if(Math.abs(sw-B.work)>1e-9)return null;
+  const total=Math.max(K.length,xceil(B.raw*(1+B.rate)/B.pt));
+  const e=K.map(x=>{const r=rateOf(x),p=Math.max(1,Math.round(+x.parties||1));return +x.work*(1+r)/p});
+  const al=allocDays(total-K.length,e.map(v=>Math.max(0,v-1))).map(v=>(+v||0)+1);
+  return{total,map:new Map(K.map((x,i)=>[x.id,al[i]]))};
+}
 function calcDur(t){
   if(t.frame){const kv=Math.round(+state.settings.koji[t.frame]||0);return{dur:kv>0?kv:Math.max(1,Math.round(+t.dur||1)),work:null,rain:0,rate:0,pt:1,src:'frame'}}
   const rate=rateOf(t),pt=Math.max(1,Math.round(+t.parties||1)),fix=Math.max(1,Math.round(+t.dur||1));
@@ -482,16 +494,18 @@ function calcDur(t){
   if(work==null)return{dur:fix,work:null,rain:null,rate,pt,src:t.durSrc,err};
   /* 数量から出す施工日数（数量÷日当り・歩掛）は細別ごとに端数を切り上げる（端数は持ち越さない）。直接入力の施工日数はそのまま */
   const raw=work;if(t.durSrc==='yield'||t.durSrc==='buk')work=Math.ceil(work-1e-9);
-  /* 暦日数＝ROUND(対象日数＋対象日数×雨休率, 0)（÷班数）。対象日数は切り上げ前の施工日数。
+  /* 暦日数＝切り上げ(対象日数＋対象日数×雨休率)（÷班数）。対象日数は切り上げ前の施工日数。
      施工日数の切り上げ（work）は下位工程への配分と表示に使い、暦日数には使わない */
-  const rain=raw*rate,dur=Math.max(1,xround((raw+rain)/pt));
-  return{dur,work,raw,rain,rate,pt,src:t.durSrc};
+  const rain=raw*rate;let dur=Math.max(1,xceil((raw+rain)/pt)),dist=null;
+  /* 下位工程：施工日数の合計が親（分ける前の細別）の施工日数と同じなら、親の暦日数を下位工程に配分して合計をそろえる */
+  if(t.durSrc==='work'&&t.parent){const P=byId[t.parent],a=P&&subDist(P);if(a&&a.map.has(t.id)){dur=a.map.get(t.id);dist={total:a.total,n:a.map.size}}}
+  return{dur,work,raw,rain,rate,pt,src:t.durSrc,dist};
 }
 const f2=v=>v==null||!isFinite(v)?'':(Math.round(v*100)/100).toString();
 function durText(t,c){if(!c||c.parent)return'';if(t.frame)return`日数だけの工程：工事情報の${FRAME[t.frame]} ${c.dur}日（雨休率・作業不能期間は使わず暦日で数えます）`;if(c.anchor==='both')return'開始日と完了日の両方で拘束しているため、暦日数は日付から決まります';
   if(c.src==='fixed')return`暦日数 ${c.dur}日（直接入力）`;if(c.work==null)return c.derr||'';
   const nb=bukOf(t).filter(b=>b.use&&+b.daily>0);
-  return`${c.src==='yield'?`数量 ${t.qty}÷日当り施工量 ${t.daily}＝`:c.src==='buk'?`歩掛 ${nb.map(b=>`${b.name}（日当り ${b.daily}）`).join('＋')} から `:''}施工日数 ${f2(c.raw)}日＋雨休 ${f2(c.raw)}×${c.rate}＝${f2(c.rain)}日 ＝ ${f2(c.raw+c.rain)}日${c.pt>1?`÷班数 ${c.pt}`:''} → 四捨五入で暦日数 ${c.dur}日${c.raw!=null&&Math.abs(c.raw-c.work)>1e-9?`（施工日数の切上げ ${f2(c.work)}日は下位工程への配分に使います）`:''}`}
+  return`${c.src==='yield'?`数量 ${t.qty}÷日当り施工量 ${t.daily}＝`:c.src==='buk'?`歩掛 ${nb.map(b=>`${b.name}（日当り ${b.daily}）`).join('＋')} から `:''}施工日数 ${f2(c.raw)}日＋雨休 ${f2(c.raw)}×${c.rate}＝${f2(c.rain)}日 ＝ ${f2(c.raw+c.rain)}日${c.pt>1?`÷班数 ${c.pt}`:''} ${c.dist?`→ 暦日数 ${c.dur}日（分ける前の細別の暦日数 ${c.dist.total}日を、下位工程 ${c.dist.n}つにこの割合で配分）`:`→ 切り上げで暦日数 ${c.dur}日`}${c.raw!=null&&Math.abs(c.raw-c.work)>1e-9?`（施工日数の切上げ ${f2(c.work)}日は下位工程への配分に使います）`:''}`}
 function normalize(){
   const ids=new Set(state.tasks.map(t=>t.id)),ch={},out=[],seen=new Set();
   for(const t of state.tasks){if(t.parent&&(!ids.has(t.parent)||t.parent===t.id))t.parent=null;(ch[t.parent||'root']=ch[t.parent||'root']||[]).push(t)}
@@ -1637,7 +1651,7 @@ ${t.frame?`<p class="hint" style="color:#b45309">${esc(FRAME[t.frame])}は日数
 <div class="g2" style="margin-top:6px"><label>日当り施工量<input type="number" id="d-daily" step="any" min="0" value="${esc(t.daily)}"></label><label>施工日数<input type="number" id="d-work" step="any" min="0" value="${c.work!=null?f2(c.work):esc(t.work)}"></label><label>班数<input type="number" id="d-pt" min="1" value="${esc(t.parties)}"></label><label>雨休率（空欄＝工事の既定 ${esc(S.koji.rainRate)}）<input type="number" id="d-rate" step="any" min="0" value="${esc(t.rainRate)}"></label><label>暦日数<input type="number" id="d-dur" min="1" value="${c.dur}"></label></div>
 <p class="hint" id="d-calc">${esc(durText(t,c))}</p>
 <div class="rr"><label><input type="checkbox" id="d-rst"${t.restricted!==false?' checked':''}> 作業不能期間（${esc(S.periods.map(p=>p.name).join('、')||'未設定')}）には施工しない</label></div>
-<p class="hint">暦日数＝四捨五入（（施工日数＋施工日数×雨休率）÷班数）。施工日数は端数のまま使います（切り上げた施工日数は下位工程への配分に使います）。土日祝は雨休率に含まれるため、カレンダーでは数えません。準備工・後片付け工など雨休を見込まないものは雨休率を 0 にします。</p>
+<p class="hint">暦日数＝切り上げ（（施工日数＋施工日数×雨休率）÷班数）。施工日数は端数のまま使います（切り上げた施工日数は下位工程への配分に使います）。下位工程の施工日数の合計が親と同じときは、親の暦日数を下位工程に配分します。土日祝は雨休率に含まれるため、カレンダーでは数えません。準備工・後片付け工など雨休を見込まないものは雨休率を 0 にします。</p>
 ${bk.length?`<h3>歩掛（${bk.length}件）${PB?`<small>　「${esc(PB.name)}」の歩掛。日数に使う歩掛は下位工程ごとに選べます（日当り施工量・数量比の変更は「${esc(PB.name)}」とほかの下位工程にも反映）</small>`:''}</h3><div id="d-buk">${bukRows(t,bk,null)}</div><p class="hint" id="d-mst"></p>`:''}
 ${ruleUI('s','開始日の決め方',c.ps,'日付と関連タスクの両方にチェックすると、「前工程が終わった翌日」と「決められた日付」のうち遅い方（最も遅い日）から開始します。「完了日から +1日」で翌日（作業不能期間の対象なら期間明けの日）です。')}
 ${ruleUI('e','完了日の決め方',c.pe,'完了日で拘束するときに使います。')}
@@ -2101,7 +2115,7 @@ ${IP.noBuk.length?`<p class="hint">細別は見つかったがコードが合わ
     openModal(`<h2>XMLを読み込みました</h2>
 <p>日程の照合：XMLで日程のある ${n}件のうち、開始・終了がXMLと一致 ${n-diff.length}件、ずれ ${diff.length}件。</p>
 ${P.st.unplaced.length?`<p class="hint">XMLで日程が置かれていない工程が ${P.st.unplaced.length}件あります（${esc(P.st.unplaced.slice(0,12).join('、'))}${P.st.unplaced.length>12?' ほか':''}）。読み込みでは数量・日当りから日数を計算し、XMLの開始日（無ければ工期（自））に仮に置いています。日当りが1台当りの値の工程は、班数などを確かめてください。</p>`:''}
-${diff.length?`<p class="hint">ずれの多くは日数の丸め方の違いによるものです（このアプリ：暦日数＝四捨五入（施工日数＋施工日数×雨休率）、システム：雨休日数＝切り上げ（施工日数×雨休率）で、端数は次の工程へ持ち越し）。日は工期（自）を1日目とする通し日番号です。</p>
+${diff.length?`<p class="hint">ずれの多くは日数の丸め方の違いによるものです（このアプリ：暦日数＝切り上げ（施工日数＋施工日数×雨休率）、システム：雨休日数＝切り上げ（施工日数×雨休率）で、端数は次の工程へ持ち越し）。日は工期（自）を1日目とする通し日番号です。</p>
 <div style="max-height:50vh;overflow:auto"><table class="pt"><tbody><tr><td><small>工程</small></td><td><small>XML 開始〜終了</small></td><td><small>アプリ 開始〜終了</small></td><td><small>差（開始）</small></td><td><small>差（終了）</small></td></tr>${diff.map(d=>`<tr><td>${esc(d.name)}</td><td>${d.xs}〜${d.xe}</td><td>${d.s}〜${d.e}</td><td style="text-align:right">${d.ds>0?'+':''}${d.ds}</td><td style="text-align:right">${d.de>0?'+':''}${d.de}</td></tr>`).join('')}</tbody></table></div>`:''}
 <div class="mf"><span class="sp"></span><button class="btn pri" id="xr-ok">閉じる</button></div>`,true);
     $('#xr-ok').onclick=closeModal};
