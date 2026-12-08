@@ -253,8 +253,8 @@ table.ut td{border-top:1px solid var(--line2)}
     <span class="sample" id="projinfo"></span>
     <span class="sp"></span>
     <span id="savest"></span>
-    <button class="btn ed" id="b-undo" title="編集を元に戻す (Ctrl+Z)">元に戻す</button>
-    <button class="btn ed" id="b-redo" title="元に戻した編集をやり直す (Ctrl+Y)">やり直し</button>
+    <button class="btn ed" id="b-undo" title="編集を元に戻す (Ctrl+Z)。アプリを開いてから閉じるまでの編集をさかのぼれます（保存した後も、工事を切り替えて戻った後も使えます）">元に戻す</button>
+    <button class="btn ed" id="b-redo" title="元に戻した編集をやり直す (Ctrl+Y／Ctrl+Shift+Z)">やり直し</button>
     <button class="btn adm" id="b-imp" title="積算の入力データリスト（PDF）から工程表のベースを作ります">入力データリスト取込</button>
     <button class="btn" id="b-io">書き出し・読み込み</button>
     <button class="btn" id="b-koji">工事情報</button>
@@ -1644,7 +1644,11 @@ function qGo(j){
 /* 元に戻す／やり直し：操作ごとに「前・後」を記録し、その操作で変わった部分だけを今の状態に戻す（ほかの人の更新は消さない） */
 const snap=()=>JSON.stringify({title:state.title,tasks:state.tasks.map(strip),links:state.links,settings:state.settings});
 const snapFull=()=>JSON.stringify({title:state.title,tasks:state.tasks,links:state.links,settings:state.settings});
-function pushUndo(pre,post){if(pre===post)return;undoS.push({pre,post});if(undoS.length>200)undoS.shift();redoS=[]}
+/* 履歴はアプリを開いてから閉じるまで（件数の上限なし）。工事を切り替えても工事ごとに覚えておき、戻ったら続きから使える。
+   ただし保存せずに離れた工事は、ファイルと履歴が食い違うので履歴を捨てる。続く操作の「前」は直前の「後」と同じ文字列を共有してメモリを節約 */
+const HIST=new Map();
+const histKey=f=>(FS&&FS.name?FS.name:'')+'/'+f;
+function pushUndo(pre,post){if(pre===post)return;const L=undoS[undoS.length-1];if(L&&L.post===pre)pre=L.post;undoS.push({pre,post});redoS=[]}
 function applyContent(d){const col=new Set(state.tasks.filter(t=>t.collapsed).map(t=>t.id)),f=fill(d);state.title=f.title;state.settings=f.settings;state.tasks=f.tasks;state.links=f.links;for(const t of state.tasks)t.collapsed=col.has(t.id);if(sel&&!state.tasks.some(t=>t.id===sel))sel=null}
 function sameAsSaved(){if(!PROJ)return false;const a=canon(curData()),b=canon(JSON.parse(PROJ.baseText)),js=x=>JSON.stringify(x);return a.title===b.title&&js(a.tasks)===js(b.tasks)&&js(a.links)===js(b.links)&&js(a.settings)===js(b.settings)}
 function stepUndo(from,to){const r=merge3(JSON.parse(from),JSON.parse(to),curData());applyContent(r.data);recompute();fixParentLinks();dirty=!sameAsSaved();renderAll(true)}
@@ -3216,8 +3220,10 @@ async function screenCopy(file,list){
 async function openProject(file){
   const r=await readText(file);if(!r){toast('工事ファイルが見つかりません');return}
   let obj;try{obj=JSON.parse(r.text)}catch(_){toast('工事ファイルを読み取れませんでした');return}
+  if(PROJ&&state&&!PROJ.local)HIST.set(histKey(PROJ.file),dirty?null:{u:undoS,r:redoS});
+  const H=HIST.get(histKey(file));
   PROJ={file,baseText:r.text,mod:r.mod};state=null;loadData(obj);fixParentLinks();
-  dirty=false;undoS=[];redoS=[];sel=null;mode.path=mode.rel=false;mode.last=null;R=null;
+  dirty=false;undoS=H?H.u:[];redoS=H?H.r:[];sel=null;mode.path=mode.rel=false;mode.last=null;R=null;
   DW=state.view.dw||22;$('#left').style.width=Math.min(state.view.leftW||640,window.innerWidth*.6)+'px';
   ungate();renderAll();requestAnimationFrame(goStart);startPoll();
   if(!ME)toast('閲覧のみで開きました（15秒ごとに最新を表示します）');
