@@ -129,6 +129,20 @@ svg text{font-family:inherit}
 .lb.nm{font-weight:700}
 .wn{font-size:11px;font-weight:700;paint-order:stroke;stroke:var(--bg);stroke-width:4px;pointer-events:none}
 .rlp{fill:none;stroke:#8a929c;stroke-width:1.5;stroke-dasharray:5 3;pointer-events:none}
+#qw{position:relative;align-items:center}
+#q{width:190px;cursor:text}
+#qn{font-size:12px;color:var(--mut);min-width:44px;text-align:right}
+#qpop{display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:26;background:var(--panel);border:1px solid var(--line2);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.18);padding:4px 0;width:min(560px,90vw);max-height:60vh;overflow:auto}
+#qpop.open{display:block}
+#qpop .qi{padding:4px 12px;cursor:pointer;font-size:12px;line-height:1.45;border-top:1px solid var(--line)}
+#qpop .qi:first-child{border-top:0}
+#qpop .qi:hover,#qpop .qi.cur{background:var(--field)}
+#qpop .qp{color:var(--mut)}
+#qpop .qb{color:var(--mut);display:block}
+#qpop mark{background:#ffe066;color:inherit;padding:0}
+#qpop .qx{padding:6px 12px;font-size:12px;color:var(--mut)}
+.row.qhit>.c.name,.mhead.qhit{background:#fff6c7}
+.row.qin>.c.name{box-shadow:inset 3px 0 0 #f0b400}
 #relinfo{display:none;position:absolute;right:16px;bottom:14px;z-index:5;max-width:min(460px,70%);background:var(--bg);border:1px dashed #8a929c;border-radius:6px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);pointer-events:none}
 #relinfo ul{margin:4px 0;padding-left:16px}
 #relinfo small{color:var(--mut)}
@@ -265,6 +279,10 @@ table.ut td{border-top:1px solid var(--line2)}
       <button class="btn danger" id="b-del">削除</button>
     </div>
     <div class="grp"><span class="gl">アウトライン</span><span id="olv" class="grp"></span><button class="btn" id="b-expand" title="すべての階層を開く">すべて展開</button></div>
+    <div class="grp" id="qw"><span class="gl">検索</span>
+      <input class="btn" id="q" type="search" placeholder="工種・細別・歩掛コード など（空白で区切ると AND）" title="工事区分・工種・種別・細別・下位工程の名称、規格、歩掛（コード・名称・条件）から探します。Enter で次、Shift+Enter で前、Esc で消去" autocomplete="off">
+      <span id="qn"></span><button class="btn" id="q-prev" title="前の候補（Shift+Enter）">▲</button><button class="btn" id="q-next" title="次の候補（Enter）">▼</button>
+      <div id="qpop"></div></div>
     <div class="grp"><span class="gl">並び</span>
       <select class="btn" id="v-sort" title="入力順：設計書（入力）の並びのまま／工程区分順：工程区分ごとにまとめ、区分の中は設計書の並び"><option value="input">入力順</option><option value="proc">工程区分順</option></select>
     </div>
@@ -874,7 +892,8 @@ let CRIT=null,REV=new Set(),REVIN={},state,undoS=[],redoS=[],C={},byId={},kids={
 /* 畳んだ行に子のバーが2本以上あるとき：見出し(MH)＋子ごとの入力行。子とバーは同じ色の番号で対応させる */
 const MH=20,SUBC=['#7c3aed','#059669','#db2777','#0891b2','#b45309','#475569','#ea580c','#4f46e5'];
 const mode={path:false,rel:false,last:null};
-let drag=null,rdrag=null,sdrag=null,modalOpen=false;
+let drag=null,rdrag=null,sdrag=null,modalOpen=false,RELHTML='',relPop=null;
+const Q={text:'',ids:[],i:-1,why:{}};  /* 検索 */
 const offCache=new Map();
 /* 作業不能期間（例：河川の出水期）。日数の計算で飛ばすのは「作業不能期間の対象」のタスクだけ。
    土日祝は雨休率に含まれる扱い（工程計画作成支援システムと同じ）なので、表示の網掛けだけに使う */
@@ -1290,6 +1309,7 @@ function renderLeft(){
   lin.innerHTML=ROWS.map(rowHTML).join('');
   const who=new Set(activeUsers().map(u=>u.name));for(const t of state.tasks){if(t.who)who.add(t.who)}
   $('#dl-who').innerHTML=[...who].map(v=>`<option value="${esc(v)}">`).join('');
+  if(Q.ids.length)markHits();
 }
 function rowHTML(r){
   if(r.subs)return mrowHTML(r);
@@ -1510,12 +1530,15 @@ function renderChart(){
           boxes.add(e.ref);boxes.add(t.id)}}}
     for(const id of boxes){if(focus.has(id))continue;const i=rowOf(id),c=C[id];if(i==null)continue;fg+=`<rect x="${X(c.ps)-2}" y="${LN(i)+1}" width="${X(c.pe+1)-X(c.ps)+4}" height="${HALF-1}" rx="4" class="relbox"/>`}
   }
-  const ri=$('#relinfo');
-  if(info.length&&!drag){ri.innerHTML=`<b>関連付け（${info.length}件）</b><ul>${info.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><small>破線：パスを引いていない関連付け</small>`;ri.style.display='block'}else ri.style.display='none';
+  RELHTML=info.length?`<b>関連付け（${info.length}件）</b><ul>${info.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><small>破線：パスを引いていない関連付け</small>`:'';
+  showRel();
   const mk=(id,c)=>`<marker id="ar-${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`;
   csvg.setAttribute('width',W+40);csvg.setAttribute('height',H);
   csvg.innerHTML=`<defs>${mk('plan',S.colors.linkPlan)}${mk('actual',S.colors.linkAct)}${mk('bad','#d62828')}${mk('rel','#8a929c')}${mk('crit',S.colors.crit)}<pattern id="ovh" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fde4e4"/><rect width="2.5" height="6" fill="#d62828"/></pattern>${[...HP.values()].join('')}</defs><g>${bg}</g><g>${fg}</g><g>${lb}</g><g>${lk}</g>`;
 }
+/* 関連付けの一覧：バーを押したときだけ出し、ほかの場所を押したら消す */
+function showRel(){const ri=$('#relinfo');if(RELHTML&&!drag&&relPop&&relPop===sel){ri.innerHTML=RELHTML;ri.style.display='block'}else ri.style.display='none'}
+document.addEventListener('pointerdown',()=>{if(relPop){relPop=null;showRel()}},true);
 function renderAll(keepRange){
   const ae=document.activeElement;let fk=null;
   if(ae&&lin.contains(ae)&&ae.dataset.k)fk={id:ae.closest('.row')?.dataset.id,k:ae.dataset.k};
@@ -1535,7 +1558,7 @@ function updateUI(){
   $('#v-sort').value=V.sort;$('#v-show').value=V.show||'both';$('#v-kind').value=V.kind;
   $('#v-crit').checked=V.showCrit!==false;$('#v-lw').checked=V.lblWait;$('#v-lp').checked=V.showPlanLinks;$('#v-la').checked=V.showActLinks;$('#v-ln').checked=V.lblName;$('#v-ls').checked=V.lblStart;$('#v-le').checked=V.lblEnd;$('#v-lact').checked=V.lblAct;$('#v-pbar').checked=V.showParBar!==false;$('#v-subs').checked=V.showSubs!==false;$('#v-week').checked=!!V.shadeWeek;
   const maxD=maxDepth(),cur=curLevel();
-  $('#olv').innerHTML=Array.from({length:maxD+1},(_,i)=>`<button class="btn olv${cur===i+1?' cur':''}" data-lv="${i+1}" title="階層${i+1}まで表示（それより下は畳む）">${i+1}</button>`).join('');
+  $('#olv').innerHTML=Array.from({length:Math.max(1,maxD)},(_,i)=>`<button class="btn olv${cur===i+1?' cur':''}" data-lv="${i+1}" title="${i+1}の階層で畳み、その1つ下（階層${i+2}）まで表示">${i+1}</button>`).join('');
   $('#zoom').value=DW;$('#b-undo').disabled=!undoS.length;$('#b-redo').disabled=!redoS.length;
   $('#b-path').classList.toggle('on',mode.path);$('#b-path').textContent=mode.path?'パス設定モード：ON':'パス設定モード';
   $('#b-rel').classList.toggle('on',mode.rel);$('#b-rel').textContent=mode.rel?'関連付けモード：ON':'関連付けモード';
@@ -1547,9 +1570,75 @@ function updateUI(){
 /* ---------- アウトライン（Excelのように階層ごとに畳む） ---------- */
 const depthOf=t=>{let d=0,p=t.parent;while(p&&d<99){d++;p=byId[p]?.parent}return d};
 function maxDepth(){let m=0;for(const t of state.tasks)if(!(kids[t.id]||[]).length)m=Math.max(m,depthOf(t));return m}
+/* アウトライン n：階層 n の行で畳み、その1つ下（階層 n+1）まで表示する（細別がずらりと並ばないように） */
 function curLevel(){const ps=state.tasks.filter(t=>(kids[t.id]||[]).length);if(!ps.length)return 1;
-  for(let n=1;n<=maxDepth()+1;n++)if(ps.every(t=>t.collapsed===(depthOf(t)>=n-1)))return n;return 0}
-function setLevel(n){for(const t of state.tasks)if((kids[t.id]||[]).length)t.collapsed=depthOf(t)>=n-1;saveLocalView();renderAll(true)}
+  for(let n=1;n<=maxDepth();n++)if(ps.every(t=>t.collapsed===(depthOf(t)>=n)))return n;return 0}
+function setLevel(n){for(const t of state.tasks)if((kids[t.id]||[]).length)t.collapsed=depthOf(t)>=n;saveLocalView();renderAll(true)}
+
+/* ---------- 検索（工事区分〜細別・下位工程の名称、規格、歩掛） ----------
+   当たった行は黄色。畳んだ行の下に当たりがあれば、その行の左端に印。候補を選ぶと上の階層を開いてその行へ移る */
+const qn=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+function qPath(t){const a=[];let p=t.parent,g=0;while(p&&byId[p]&&g++<20){a.unshift(byId[p].name);p=byId[p].parent}return a}
+function qFind(text){
+  Q.text=text;Q.ids=[];Q.i=-1;Q.why={};
+  const ws=String(text??'').normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);if(!ws.length)return;
+  for(const t of FULL){if(t.grp)continue;
+    const fs=[['名称',t.name],['規格',t.spec]];
+    for(const b of t.buk||[])fs.push(['歩掛',[b.code,b.eda?'-'+b.eda:'',' ',b.name,' ',b.cond].join('')]);
+    const all=fs.map(([,v])=>qn(v)).join('\n');
+    if(!ws.every(w=>all.includes(w)))continue;                     /* 語を空白で区切ると「すべてを含む」 */
+    Q.ids.push(t.id);Q.why[t.id]=fs.filter(([,v])=>ws.some(w=>qn(v).includes(w)))}
+}
+function qMark(txt){const k=(Q.text.normalize('NFKC').trim().split(/\s+/)[0]||'');if(!k)return esc(txt);
+  const src=String(txt??''),n=src.normalize('NFKC').toLowerCase(),kk=k.toLowerCase();
+  const i=n.indexOf(kk);if(i<0||src.length!==n.length)return esc(src);
+  return esc(src.slice(0,i))+'<mark>'+esc(src.slice(i,i+kk.length))+'</mark>'+esc(src.slice(i+kk.length))}
+function qList(){
+  const pop=$('#qpop');
+  if(!Q.text.trim()){pop.classList.remove('open');$('#qn').textContent='';return}
+  $('#qn').textContent=Q.ids.length?`${Q.i<0?'-':Q.i+1}/${Q.ids.length}件`:'0件';
+  if(!Q.ids.length){pop.innerHTML='<div class="qx">見つかりません</div>';pop.classList.add('open');return}
+  const MX=200;
+  pop.innerHTML=Q.ids.slice(0,MX).map((id,j)=>{const t=byId[id],path=qPath(t),w=Q.why[id];
+    const bk=w.filter(x=>x[0]==='歩掛').map(x=>`<span class="qb">歩掛 ${qMark(x[1])}</span>`).join('');
+    const sp=w.some(x=>x[0]==='規格')?`　<span class="qp">規格 ${qMark(t.spec)}</span>`:'';
+    return`<div class="qi${j===Q.i?' cur':''}" data-q="${j}">${path.length?`<span class="qp">${esc(path.join(' ＞ '))} ＞ </span>`:''}<b>${qMark(t.name)}</b>${sp}${bk}</div>`}).join('')+(Q.ids.length>MX?`<div class="qx">ほか ${Q.ids.length-MX}件（語を足して絞り込んでください）</div>`:'');
+  pop.classList.add('open');
+  pop.querySelector('.qi.cur')?.scrollIntoView({block:'nearest'});
+}
+function markHits(){
+  const hs=new Set(Q.ids),inn=new Set();
+  for(const id of hs){let p=byId[id]?.parent,g=0;while(p&&byId[p]&&g++<20){inn.add(p);p=byId[p].parent}}
+  for(const e of lin.querySelectorAll('.row[data-id],.mhead[data-id]')){const id=e.dataset.id;
+    e.classList.toggle('qhit',hs.has(id));e.classList.toggle('qin',!hs.has(id)&&inn.has(id)&&!!byId[id]?.collapsed)}
+}
+function qGo(j){
+  if(!Q.ids.length)return;Q.i=(j+Q.ids.length)%Q.ids.length;const id=Q.ids[Q.i],t=byId[id];if(!t)return;
+  let p=t.parent,g=0;while(p&&byId[p]&&g++<20){byId[p].collapsed=false;p=byId[p].parent}
+  if(state.view.sort==='proc'){for(const l of(kids[id]||[]).length?leafIds(id):[id]){const L=byId[l];if(L)GCOL.delete('grp:'+grpOf(L))}}
+  saveLocalView();renderAll(true);
+  /* 表示されている行（工程区分順で親が出ないときは、その下の最初の工程） */
+  let r=ROWS.find(x=>x.t.id===id)||ROWS.find(x=>x.subs&&x.subs.some(y=>y.id===id));
+  if(!r){const ls=leafIds(id);r=ROWS.find(x=>ls.includes(x.t.id))}
+  select(id);
+  if(r){const y=r.subs?r.top+MH+r.subs.findIndex(y=>y.id===id)*RH:r.top;if(y<rbody.scrollTop+20||y>rbody.scrollTop+rbody.clientHeight-60)rbody.scrollTop=Math.max(0,y-rbody.clientHeight/3)}
+  const c=C[id];if(c&&c.ps!=null&&isFinite(c.ps)){const x=X(c.ps);if(x<rbody.scrollLeft||x>rbody.scrollLeft+rbody.clientWidth-40)rbody.scrollLeft=Math.max(0,x-DW*7)}
+  qList();
+}
+{let h=null;
+  $('#q').addEventListener('input',e=>{clearTimeout(h);h=setTimeout(()=>{qFind(e.target.value);qList();markHits()},150)});
+  $('#q').addEventListener('keydown',e=>{
+    if(e.isComposing||e.keyCode===229)return;
+    if(e.key==='Enter'){e.preventDefault();clearTimeout(h);if(qn(e.target.value)!==qn(Q.text)){qFind(e.target.value);markHits()}qGo(e.shiftKey?Q.i-1:Q.i+1)}
+    else if(e.key==='ArrowDown'){e.preventDefault();qGo(Q.i+1)}
+    else if(e.key==='ArrowUp'){e.preventDefault();qGo(Q.i-1)}
+    else if(e.key==='Escape'){e.stopPropagation();if($('#qpop').classList.contains('open')){$('#qpop').classList.remove('open')}else{e.target.value='';qFind('');qList();markHits();e.target.blur()}}});
+  $('#q').addEventListener('focus',()=>{if(Q.text.trim())qList()});
+  $('#q-next').addEventListener('click',()=>qGo(Q.i+1));
+  $('#q-prev').addEventListener('click',()=>qGo(Q.i-1));
+  $('#qpop').addEventListener('pointerdown',e=>{const it=e.target.closest('[data-q]');if(!it)return;e.preventDefault();qGo(+it.dataset.q)});
+  document.addEventListener('pointerdown',e=>{if(!e.target.closest('#qw'))$('#qpop').classList.remove('open')});
+}
 
 /* ---------- 変更・履歴・保存 ---------- */
 /* 元に戻す／やり直し：操作ごとに「前・後」を記録し、その操作で変わった部分だけを今の状態に戻す（ほかの人の更新は消さない） */
@@ -2009,7 +2098,8 @@ csvg.addEventListener('pointerdown',e=>{
   if(mode.path){const lkEl=e.target.closest('[data-link]');if(lkEl){openLink(lkEl.dataset.link);return}
     const h=hit(p,e.target);if(h)pathClick(h.t);return}
   const h=hit(p,e.target);if(!h){select(null);return}
-  if(sel!==h.t.id)select(h.t.id);
+  relPop=h.t.id;
+  if(sel!==h.t.id)select(h.t.id);else showRel();
   if(h.half==='act'&&h.c.parent)return;
   if(!owns(h.t.id)){if(h.type)drag={deny:true,x0:p.x};return}
   if(!h.type){if(h.half==='act'&&h.c.as==null&&!h.c.parent){drag={id:h.t.id,half:'act',type:'new',x0:p.x,d0:R.from+Math.floor(p.x/DW),full:snapFull(),pre:snap(),delta:0,moved:false};e.preventDefault()}return}
