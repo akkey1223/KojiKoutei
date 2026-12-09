@@ -1168,14 +1168,21 @@ function comp(t,vis){
     const cx=ch.map(c=>C[c.id]).filter(Boolean),pcal=cal&&cx.every(x=>x.cal);
     const segs=mergeSegs(cx.flatMap(x=>x.segs),pcal),asegs=mergeSegs(cx.flatMap(x=>x.asegs),pcal);
     r={parent:true,segs,asegs,ps,pe,dur:span(ps,pe,pcal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal:pcal,err:''};
-    if(t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){const d=Math.max(1,Math.round(+t.sumDur));r.block={pe0:r.pe,dur0:r.dur};r.pe=endFrom(r.ps,d,r.cal);r.dur=d;r.segs=workSegs(r.ps,r.pe,r.cal)}
+    if(t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){const d=Math.max(1,Math.round(+t.sumDur));r.block={pe0:r.pe,dur0:r.dur};
+      /* アンカーより前（逆算）のときは、後ろの工程から上位工程の完了日を決め、そこから sumDur 日さかのぼって開始日にする */
+      let pe1=Infinity,ps1=Infinity;const back=[];
+      for(const l of leafIds(t.id))if(BLK[l]===t.id)for(const x of REVIN[l]||[]){if(BLK[x.h]===t.id)continue;const hid=blkRef(x.h,l),H=byId[hid]&&comp(byId[hid],vis);if(!H)continue;
+        const v=addW(x.key==='endRule'?H.pe:H.ps,-x.off,r.cal);back.push(Object.assign({},x,{h:hid}));if(x.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
+      if(back.length){let pe=isFinite(pe1)?snapB(pe1,r.cal):Infinity;if(isFinite(ps1))pe=Math.min(pe,endFrom(snapB(ps1,r.cal),d,r.cal));r.pe=pe;r.ps=startFrom(pe,d,r.cal);r.back=back}
+      else r.pe=endFrom(r.ps,d,r.cal);
+      r.dur=d;r.segs=workSegs(r.ps,r.pe,r.cal)}
   }else{
     const D=calcDur(t),dur=D.dur;let ps,pe,err='',back=null;
     if(t.pin&&parse(t.pin)!=null){ps=snapF(parse(t.pin),cal);pe=endFrom(ps,dur,cal)}
     else if(REVIN[t.id]){
       /* 逆算：後の工程（拘束されている側）の日付から、このタスクの完了日（または開始日）を決める */
       let pe1=Infinity,ps1=Infinity;back=[];
-      for(const r of REVIN[t.id]){const H=byId[r.h]&&comp(byId[r.h],vis);if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=addW(hd,-r.off,cal);back.push(r);if(r.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
+      for(const r of REVIN[t.id]){const hid=blkRef(r.h,t.id),H=byId[hid]&&comp(byId[hid],vis);if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=addW(hd,-r.off,cal);back.push(hid===r.h?r:Object.assign({},r,{h:hid}));if(r.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
       if(!isFinite(pe1)&&!isFinite(ps1)){pe1=todayN;err='逆算の基準を解決できません'}
       pe=isFinite(pe1)?snapB(pe1,cal):Infinity;
       if(isFinite(ps1))pe=Math.min(pe,endFrom(snapB(ps1,cal),dur,cal));
@@ -1230,6 +1237,7 @@ function critPath(){
   const seen=new Set(),stack=[];
   const go=(id,side,edge)=>{
     const c0=C[id];
+    if(c0&&c0.block&&c0.back){if(edge)out.edges.push(Object.assign({},edge,{from:id}));stack.push([id,'end']);return}
     if(c0&&c0.block){if(edge)out.edges.push(Object.assign({},edge,{from:id}));out.bars.add(id);
       for(const l of leafIds(id)){const x=C[l];if(x&&x.ps===c0.ps)stack.push([l,'start'])}return}
     if((kids[id]||[]).length){const c=C[id];for(const l of leafIds(id)){const x=C[l];if(x&&(side==='end'?x.pe===c.pe:x.ps===c.ps)){if(edge)out.edges.push(Object.assign({},edge,{from:l}));stack.push([l,side])}}return}
@@ -1246,7 +1254,7 @@ function critPath(){
       else if(t.frame==='clean'){for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length)continue;const xi=blkRef(x.id,id),X=C[xi];if(X&&X.pe+1===c.ps)go(xi,'end',{fromSide:'end',to:id,toSide:'start',offset:1})}}
       continue}
     if(c.back){for(const r of c.back){const H=C[r.h];if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=snapB(addW(hd,-r.off,c.cal),c.cal);
-        if(r.base==='end'?v===c.pe:v===c.ps){const hs=r.key==='endRule'?'end':'start';out.edges.push({from:r.h,fromSide:hs,to:id,toSide:r.base,offset:-r.off,rev:true});stack.push([r.h,hs])}}
+        if(r.base==='end'?v===c.pe:v===c.ps){const hs=r.key==='endRule'?'end':'start';go(r.h,hs,{fromSide:hs,to:id,toSide:r.base,offset:-r.off,rev:true})}}
       continue}
     const key=side==='end'?(t.anchor==='start'?null:'endRule'):(t.anchor==='end'?null:'startRule');
     if(!key){stack.push([id,side==='end'?'start':'end']);continue}
