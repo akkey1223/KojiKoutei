@@ -653,9 +653,11 @@ function comp(t,vis){
     for(const c of ch){const x=comp(c,vis);if(!x)continue;ps=Math.min(ps,x.ps);pe=Math.max(pe,x.pe);ws+=x.dur;pgs+=x.dur*x.prog;
       if(x.as!=null){anyA=true;as=Math.min(as,x.as);ae=Math.max(ae,x.aeDraw)}if(x.ae==null)allDone=false}
     if(!isFinite(ps)){ps=pe=todayN}
-    const segs=mergeSegs(ch.map(c=>C[c.id]).filter(Boolean).flatMap(x=>x.segs),cal),asegs=mergeSegs(ch.map(c=>C[c.id]).filter(Boolean).flatMap(x=>x.asegs),cal);
-    r={parent:true,segs,asegs,ps,pe,dur:span(ps,pe,cal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal,err:''};
-    if(t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){const d=Math.max(1,Math.round(+t.sumDur));r.block={pe0:r.pe,dur0:r.dur};r.pe=r.ps+d-1;r.dur=d;r.segs=[[r.ps,r.pe]]}
+    /* 下の工程に作業不能期間でも施工するもの（出水期の中の工事など）があれば、上位工程の暦日数は作業不能期間も数える */
+    const cx=ch.map(c=>C[c.id]).filter(Boolean),pcal=cal&&cx.every(x=>x.cal);
+    const segs=mergeSegs(cx.flatMap(x=>x.segs),pcal),asegs=mergeSegs(cx.flatMap(x=>x.asegs),pcal);
+    r={parent:true,segs,asegs,ps,pe,dur:span(ps,pe,pcal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal:pcal,err:''};
+    if(t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){const d=Math.max(1,Math.round(+t.sumDur));r.block={pe0:r.pe,dur0:r.dur};r.pe=endFrom(r.ps,d,r.cal);r.dur=d;r.segs=workSegs(r.ps,r.pe,r.cal)}
   }else{
     const D=calcDur(t),dur=D.dur;let ps,pe,err='',back=null;
     if(t.pin&&parse(t.pin)!=null){ps=snapF(parse(t.pin),cal);pe=endFrom(ps,dur,cal)}
@@ -711,12 +713,18 @@ function critPath(){
   const out={bars:new Set(),edges:[],end:null};
   const leaves=state.tasks.filter(t=>!(kids[t.id]||[]).length&&C[t.id]);
   if(!leaves.length)return CRIT=out;
-  const mx=Math.max(...leaves.map(t=>C[t.id].pe));out.end=mx;
-  const seen=new Set(),stack=leaves.filter(t=>C[t.id].pe===mx).map(t=>[t.id,'end']);
+  /* 暦日数を直接入力して畳んだ上位工程（BLK）は1つの工程として扱う */
+  const eff=id=>BLK[id]&&C[BLK[id]]&&C[BLK[id]].block?BLK[id]:id;
+  const mx=Math.max(...leaves.map(t=>C[eff(t.id)].pe));out.end=mx;
+  const seen=new Set(),stack=[];
   const go=(id,side,edge)=>{
+    const c0=C[id];
+    if(c0&&c0.block){if(edge)out.edges.push(Object.assign({},edge,{from:id}));out.bars.add(id);
+      for(const l of leafIds(id)){const x=C[l];if(x&&x.ps===c0.ps)stack.push([l,'start'])}return}
     if((kids[id]||[]).length){const c=C[id];for(const l of leafIds(id)){const x=C[l];if(x&&(side==='end'?x.pe===c.pe:x.ps===c.ps)){if(edge)out.edges.push(Object.assign({},edge,{from:l}));stack.push([l,side])}}return}
     if(edge)out.edges.push(Object.assign({},edge,{from:id}));stack.push([id,side]);
   };
+  for(const id of new Set(leaves.map(t=>eff(t.id))))if(C[id].pe===mx)go(id,'end');
   let guard=0;
   while(stack.length&&guard++<20000){
     const[id,side]=stack.pop(),key0=id+':'+side;if(seen.has(key0))continue;seen.add(key0);
@@ -724,7 +732,7 @@ function critPath(){
     if(c.pin)continue;
     if(t.frame&&!c.back){
       if(t.frame==='prep'){const y=state.tasks.find(x=>x.frame==='yoyu');if(y&&C[y.id]&&C[y.id].pe+1===c.ps){out.edges.push({from:y.id,fromSide:'end',to:id,toSide:'start',offset:1});stack.push([y.id,'end'])}}
-      else if(t.frame==='clean'){for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length)continue;const xi=blkRef(x.id,id),X=C[xi];if(X&&X.pe+1===c.ps){out.edges.push({from:xi,fromSide:'end',to:id,toSide:'start',offset:1});stack.push([xi,'end'])}}}
+      else if(t.frame==='clean'){for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length)continue;const xi=blkRef(x.id,id),X=C[xi];if(X&&X.pe+1===c.ps)go(xi,'end',{fromSide:'end',to:id,toSide:'start',offset:1})}}
       continue}
     if(c.back){for(const r of c.back){const H=C[r.h];if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=snapB(addW(hd,-r.off,c.cal),c.cal);
         if(r.base==='end'?v===c.pe:v===c.ps){const hs=r.key==='endRule'?'end':'start';out.edges.push({from:r.h,fromSide:hs,to:id,toSide:r.base,offset:-r.off,rev:true});stack.push([r.h,hs])}}
@@ -734,7 +742,7 @@ function critPath(){
     const r=t[key];if(!r||r.type!=='rel')continue;
     const d=curOf(r,c.cal,id,key);if(d==null)continue;
     for(const e of r.refs||[]){const x=C[blkRef(e.ref,id)];if(!x)continue;if(REV.has(relKey(id,key,e.ref)))continue;const v=addW(e.base==='start'?x.ps:x.pe,+e.offset||0,c.cal);
-      if(v===d)go(e.ref,e.base,{fromSide:e.base,to:id,toSide:side,offset:+e.offset||0})}
+      if(v===d)go(blkRef(e.ref,id),e.base,{fromSide:e.base,to:id,toSide:side,offset:+e.offset||0})}
   }
   return CRIT=out;
 }
