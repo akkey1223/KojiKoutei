@@ -3145,7 +3145,11 @@ function buildKoteiXml0(fileName){
   const t0=parse(K.to)??(()=>{let m=null;for(const k in C){const e=C[k]&&C[k].pe;if(e!=null&&(m==null||e>m))m=e}return m})(),dn=n=>n==null?'':String(n-f0+1),r2=v=>v==null||v===''||!isFinite(v)?'':String(Math.round(v*100)/100);
   const rep={conv:[],fixed:[],warn:[],rev:[]};
   let NO=0;const nextNo=()=>++NO;
-  const leafOf=id=>{const L=leafIds(id);return L.length?L:[id]};
+  /* ランプを消した工程（とその下）は書き出さない */
+  const HID=id=>{for(let x=byId[id];x;x=byId[x.parent])if(x.hideBar)return true;return false};
+  const shown=ks=>ks.filter(k=>!k.hideBar);
+  const leafOf=id=>{const L=leafIds(id).filter(x=>!HID(x));return L.length?L:[id]};
+  rep.hid=state.tasks.filter(t=>t.hideBar&&!(t.parent&&HID(t.parent))).map(t=>t.frame?({yoyu:'余裕期間',prep:'準備工',clean:'跡片付け'}[t.frame]||t.name):t.name);
   /* 1) 体系の木を組む（番号は出てくる順に振る） */
   const pkey=new Map();          /* 末端のタスクID → {no:L4の番号, per:期間} */
   const L4s=[];                  /* {node, task, pers:[タスク…]} */
@@ -3153,18 +3157,19 @@ function buildKoteiXml0(fileName){
   const l4=(t,pers)=>{const n={kind:'l4',t,pers,lv:4};L4s.push(n);return n};
   const pad=(t,lv,inner)=>{let n=inner;for(let k=3;k>=lv;k--)n=grp(t.name,k,[n]);return n};
   const build=(t,lv)=>{
-    const ks=kids[t.id]||[],isSub=subP(t);
+    const all=kids[t.id]||[],ks=shown(all),isSub=subP(t);
+    if(all.length&&!ks.length)return[];   /* 下の工程が全部ランプを消してある */
     if(!ks.length&&t.xml&&t.xml.noHist&&t.xml.lv<4&&lv<4)return[grp(t.name,lv,[],lv===1?{施工個所:String(procNum(t.proc))}:null)];
     if(!ks.length||isSub){let pers=isSub?ks:[t];if(pers.length>3){rep.warn.push(`「${t.name}」の下位工程が${pers.length}つあります。期間は3つまでなので、4つ目以降（${pers.slice(3).map(x=>x.name).join('、')}）は書き出していません`);pers=pers.slice(0,3)}
       const n=l4(t,pers);return lv<4?[pad(t,lv,n)]:[n]}
     if(lv>=4){rep.warn.push(`「${t.name}」より下は5階層以上あるため、末端の工程をそれぞれレベル4として書き出しました`);return ks.flatMap(k=>leafOf(k.id).map(id=>l4(byId[id],[byId[id]])))}
     return[grp(t.name,lv,ks.flatMap(k=>build(k,lv+1)),lv===1?{施工個所:String(procNum(t.proc))}:null)];
   };
-  const fr=f=>state.tasks.find(t=>t.frame===f);
+  const fr=f=>state.tasks.find(t=>t.frame===f&&!t.hideBar);
   const roots=[];
   const yo=fr('yoyu'),pr=fr('prep'),cl=fr('clean');
   if(yo||pr)roots.push(grp('準備工',1,[...(yo?[grp('余裕期間',2,[grp('余裕期間',3,[l4(yo,[yo])])])]:[]),...(pr?[grp('準備工',2,[grp('準備工',3,[l4(pr,[pr])])])]:[])]));
-  for(const t of state.tasks)if(!t.parent&&!t.frame)roots.push(...build(t,1));
+  for(const t of state.tasks)if(!t.parent&&!t.frame&&!t.hideBar)roots.push(...build(t,1));
   if(cl)roots.push(grp('後片付け工',1,[grp('後片付け工',2,[grp('後片付け工',3,[l4(cl,[cl])])])]));
   /* 番号：前から順に（体系の番号→その中身） */
   const bukOfL4=n=>{const b=(n.t.buk||[]).map(x=>({b:x})),h=(n.t.xml&&n.t.xml.hdr)||[];for(const x of h)b.splice(Math.min(x.i,b.length),0,{h:x});return b};
@@ -3198,6 +3203,9 @@ function buildKoteiXml0(fileName){
       }}
     if(cn)CONN.set(p.id,cn);
   }
+  rep.lost=[];for(const n of L4s)for(const p of n.pers){if(CONN.has(p.id)||p.frame||p.pin)continue;
+    const hs=['startRule','endRule'].flatMap(k=>p[k]&&p[k].type==='rel'?(p[k].refs||[]).map(e=>e.ref):[]).filter(HID);
+    if(hs.length)rep.lost.push(`${p.name}：基準の「${[...new Set(hs.map(h=>byId[h].name))].join('」「')}」を書き出さないため、接続なし（開始日だけ）で書き出し`)}
   const CHILD=new Map();for(const n of L4s)for(const p of n.pers){const cn=CONN.get(p.id);if(!cn)continue;const k=`${cn.k.no},${cn.k.per}`;if(!CHILD.has(k))CHILD.set(k,`${pkey.get(p.id).no},${pkey.get(p.id).per}`)}
   /* 3) 要素にする */
   const E=(tag,body,at)=>[tag,at||null,body];
@@ -3273,6 +3281,8 @@ async function exportKoteiXml(){
 ${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
 ${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
+${R2.hid&&R2.hid.length?`<h3>ランプを消した工程（書き出していません）（${R2.hid.length}件）</h3><ul class="hint">${li(R2.hid)}</ul>`:''}
+${R2.lost&&R2.lost.length?`<h3>基準の工程を書き出さないため、接続なしで書いた工程（${R2.lost.length}件）</h3><ul class="hint">${li(R2.lost)}</ul>`:''}
 ${R2.blk&&R2.blk.length?`<h3>上位工程の暦日数の直接入力（XMLには反映していません）</h3><ul class="hint">${li(R2.blk)}</ul><p class="hint">XMLには上位工程の日数を書く欄が無いため、下の工程どおりの日程で書き出しました。後ろの工程の日程もそれに合わせています。</p>`:''}
 ${R2.warn.length?`<h3>注意</h3><ul class="hint">${li(R2.warn)}</ul>`:''}
 <p class="hint">書式は工程計画作成支援システムの出力に合わせています（Shift_JIS・改行 CRLF）。日数は施工日数で書いています。</p>
