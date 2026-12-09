@@ -1126,7 +1126,8 @@ function planDirections(){
    ・外の工程が中の工程を基準にしているときは、上位工程の開始日・完了日を基準にする（中どうしはこれまでどおり）
    ・開いているときは下の工程が優先（sumDur は使わない）。いちばん外側の上位工程が優先 */
 let BLK={};
-function buildBlk(){BLK={};const ps=state.tasks.filter(t=>(kids[t.id]||[]).length&&t.collapsed&&+t.sumDur>0).sort((a,b)=>depthOf(a)-depthOf(b));
+let NOBLK=false;   /* XMLの書き出し中は、暦日数を直接入力した上位工程を使わない（下の工程どおりの日程で書く） */
+function buildBlk(){BLK={};if(NOBLK)return;const ps=state.tasks.filter(t=>(kids[t.id]||[]).length&&t.collapsed&&+t.sumDur>0).sort((a,b)=>depthOf(a)-depthOf(b));
   for(const P of ps)for(const l of leafIds(P.id))if(!BLK[l])BLK[l]=P.id}
 const blkRef=(ref,hid)=>{const P=BLK[ref];return P&&BLK[hid]!==P&&P!==hid?P:ref};
 function recompute(){offCache.clear();normalize();index();buildBlk();planDirections();C={};for(const t of state.tasks)comp(t,new Set());CRIT=null;
@@ -3132,6 +3133,12 @@ ${diff.length?`<p class="hint">ずれの多くは日数の丸め方の違いに�
    接続：期間ごとに先行は1つ（日付を決めている関連付け）。開始日の関連付けはそのまま、完了日の関連付けは開始日の接続に置き換え、
    逆算・アンカー・日付指定の工程は接続なし（開始日だけ）で書き、置き換えたものは一覧で知らせる */
 function buildKoteiXml(fileName){
+  /* 上位工程の暦日数の直接入力は、システムのXMLに書く場所が無いので使わない。下の工程どおりの日程で書き、一覧で知らせる */
+  const blk=state.tasks.filter(t=>(kids[t.id]||[]).length&&t.collapsed&&+t.sumDur>0);
+  NOBLK=true;try{const r=buildKoteiXml0(fileName);
+    r.rep.blk=blk.map(t=>`${t.name}（直接入力 ${t.sumDur}日 → 下の工程どおり ${C[t.id]?C[t.id].dur:'?'}日）`);return r}
+  finally{NOBLK=false;recompute()}}
+function buildKoteiXml0(fileName){
   recompute();
   const K=state.settings.koji,S=state.settings,f0=parse(K.from);
   if(f0==null)throw new Error('工事情報の工期（自）が未入力です');
@@ -3230,6 +3237,8 @@ function buildKoteiXml(fileName){
     return E('休日',[p.name||'作業不能期間',ma,da,p.yearly?(p.y0||ya):ya,p.yearly?(p.y1||9999):ya,mb,db,1].join(','))}).filter(Boolean);
   const hol=E('休日ブロック',holL.length?holL:'');
   const setB=E('設定ブロック',[E('基本設定',[E('日数表示','0')]),E('色設定',[E('文字',[E('上段',''),E('下段','')]),E('工程線',[E('上段',''),E('下段','')])])]);
+  for(const n of L4s)for(const p of n.pers){const c=C[p.id];if(c&&c.err)rep.warn.push(`「${p.name}」：${c.err}`)}
+  rep.warn=[...new Set(rep.warn)];
   const xml=KXML.write(E('ROOT',[kagami,E('体系ブロック',roots.map(nodeEl)),E('制限制約ブロック',''),hol,setB]));
   return{xml,rep,count:{l4:L4s.length,conn:CONN.size}};
 }
@@ -3264,6 +3273,7 @@ async function exportKoteiXml(){
 ${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
 ${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
+${R2.blk&&R2.blk.length?`<h3>上位工程の暦日数の直接入力（XMLには反映していません）</h3><ul class="hint">${li(R2.blk)}</ul><p class="hint">XMLには上位工程の日数を書く欄が無いため、下の工程どおりの日程で書き出しました。後ろの工程の日程もそれに合わせています。</p>`:''}
 ${R2.warn.length?`<h3>注意</h3><ul class="hint">${li(R2.warn)}</ul>`:''}
 <p class="hint">書式は工程計画作成支援システムの出力に合わせています（Shift_JIS・改行 CRLF）。日数は施工日数で書いています。</p>
 <div class="mf"><span class="sp"></span><button class="btn pri" id="xo-ok">閉じる</button></div>`,true);$('#xo-ok').onclick=closeModal;
