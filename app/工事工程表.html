@@ -2274,12 +2274,17 @@ function relsOf(id,other){const A=subtreeIds(id),B=other?subtreeIds(other):null,
   for(const t of state.tasks)for(const k of['startRule','endRule','deadline']){const r=t[k];if(!r||r.type!=='rel')continue;
     for(const e of r.refs||[]){if(!byId[e.ref])continue;const inT=A.has(t.id),inR=A.has(e.ref);
       if(B?((inT&&B.has(e.ref))||(inR&&B.has(t.id))):(inT!==inR))out.push({t:t.id,k,ref:e.ref,base:e.base})}}
+  /* 関連付け（決め方）が無いのに予定パスの矢印だけ残っているもの（決め方を固定日に戻したときなど）も外せるようにする */
+  for(const l of state.links){if(l.kind!=='plan'||!byId[l.from]||!byId[l.to])continue;const inT=A.has(l.to),inR=A.has(l.from);
+    if(!(B?((inT&&B.has(l.from))||(inR&&B.has(l.to))):(inT!==inR)))continue;
+    if(out.some(x=>!x.link&&((x.t===l.to&&x.ref===l.from)||(x.t===l.from&&x.ref===l.to))))continue;
+    out.push({link:l.id,t:l.to,ref:l.from})}
   return out}
-const relText=x=>`「${nm(x.ref)}」の${x.base==='start'?'開始日':'完了日'} → 「${nm(x.t)}」の${RKEY[x.k]}`;
+const relText=x=>x.link?`「${nm(x.ref)}」→「${nm(x.t)}」の予定パス（矢印だけ。日程の関連付けはありません）`:`「${nm(x.ref)}」の${x.base==='start'?'開始日':'完了日'} → 「${nm(x.t)}」の${RKEY[x.k]}`;
 /* 関連付けを外す。基準が無くなった決め方は、今の日付を指定した形にして日程が飛ばないようにする。同じ向きの予定パスも消す */
 function rmRels(list){
   const bad=list.find(x=>!owns(x.t));if(bad){deny(`「${nm(bad.t)}」の担当者か管理者だけが関連付けを外せます`);return false}
-  mutate(()=>{for(const x of list){const t=byId[x.t],r=t&&t[x.k];if(!r||r.type!=='rel')continue;
+  mutate(()=>{for(const x of list){if(x.link){state.links=state.links.filter(l=>l.id!==x.link);continue}const t=byId[x.t],r=t&&t[x.k];if(!r||r.type!=='rel')continue;
       r.refs=(r.refs||[]).filter(e=>!(e.ref===x.ref&&e.base===x.base));
       if(!r.refs.length){const c=C[t.id]||{};
         if(x.k==='deadline')t.deadline=r.date?{type:'fixed',date:r.date}:null;
