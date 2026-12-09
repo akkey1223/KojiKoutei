@@ -30,7 +30,18 @@ header{border-bottom:1px solid var(--line);background:var(--panel);padding:8px 1
 .sp{flex:1}
 #savest{font-size:12px;color:var(--mut);white-space:nowrap}
 #savest.dirty{color:#b45309}
-.tb{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px}
+.tb{display:flex;flex-wrap:wrap;gap:6px 0;align-items:stretch;margin-top:6px}
+.rg{display:flex;flex-direction:column;justify-content:space-between;padding:0 10px;border-right:1px solid var(--line)}
+.rg:first-child{padding-left:0}.rg:last-child{border-right:0}
+.rb{display:flex;gap:4px;align-items:center;flex-wrap:wrap;position:relative}
+.rc{font-size:11px;color:var(--mut);text-align:center;margin-top:3px;white-space:nowrap}
+.rb .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.rb .gl{font-size:12px;color:var(--mut)}
+.btn[data-ic]{display:inline-flex;align-items:center;gap:5px}
+.btn[data-ic] svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+body.icononly .btn[data-ic] .lb{display:none}
+body.icononly .btn[data-ic]{padding:0 8px}
+body.icononly #q{width:150px}
 .grp{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .grp>span.gl{font-size:12px;color:var(--mut);margin-right:2px}
 .btn{height:32px;padding:0 10px;border:1px solid var(--line);background:var(--field);border-radius:5px;cursor:pointer;white-space:nowrap}
@@ -268,45 +279,46 @@ table.ut td{border-top:1px solid var(--line2)}
     <span class="sample" id="projinfo"></span>
     <span class="sp"></span>
     <span id="savest"></span>
-    <button class="btn ed" id="b-undo" title="編集を元に戻す (Ctrl+Z)。アプリを開いてから閉じるまでの編集をさかのぼれます（保存した後も、工事を切り替えて戻った後も使えます）">元に戻す</button>
-    <button class="btn ed" id="b-redo" title="元に戻した編集をやり直す (Ctrl+Y／Ctrl+Shift+Z)">やり直し</button>
-    <button class="btn adm" id="b-imp" title="積算の入力データリスト（PDF）から工程表のベースを作ります">入力データリスト取込</button>
-    <button class="btn" id="b-io">書き出し・読み込み</button>
-    <button class="btn" id="b-koji">工事情報</button>
-    <button class="btn adm" id="b-set">作業不能期間・色</button>
-    <button class="btn adm" id="b-users">利用者管理</button>
-    <button class="btn pri ed" id="b-save" title="Ctrl+S">保存</button>
     <span id="whob" class="whob"></span>
-    <button class="btn" id="b-proj" title="工事の一覧・切り替え">工事一覧</button>
-    <button class="btn" id="b-me">ログアウト</button>
+    <button class="btn" id="b-me" data-ic="logout"><span class="lb">ログアウト</span></button>
   </div>
   <div class="tb">
-    <div class="grp ed"><span class="gl">タスク</span>
-      <button class="btn" id="b-add">＋追加</button>
-      <button class="btn" id="b-child">＋子タスク</button>
-      <button class="btn" id="b-out" title="階層を上げる">← 上の階層へ</button>
-      <button class="btn" id="b-in" title="直前のタスクの子にする">下の階層へ →</button>
-      <button class="btn" id="b-up" title="上へ">↑</button>
-      <button class="btn" id="b-down" title="下へ">↓</button>
-      <button class="btn" id="b-pin" title="選んでいる工程をアンカー（日程の基準）にする／外す。前後の関連付けした工程はアンカーに合わせて順算・逆算で決まります">⚓ アンカー</button>
-      <button class="btn" id="b-per" title="選んでいる工程（細別など）の下に下位工程（設置・撤去など）を作ります。細別は下位工程の合計になります">下位工程を作る</button>
-      <button class="btn" id="b-detail" title="選んでいるタスクの詳細設定（バーの右クリック・ダブルクリック、表の No. のダブルクリックでも開きます）">詳細設定</button>
-      <button class="btn danger" id="b-del">削除</button>
-    </div>
-    <div class="grp"><span class="gl">アウトライン</span><span id="olv" class="grp"></span><button class="btn" id="b-expand" title="すべての階層を開く">すべて展開</button></div>
-    <div class="grp" id="qw"><span class="gl">検索</span>
-      <input class="btn" id="q" type="search" placeholder="工種・細別・歩掛コード など（空白で区切ると AND）" title="工事区分・工種・種別・細別・下位工程の名称、規格、歩掛（コード・名称・条件）から探します。Enter で次、Shift+Enter で前、Esc で消去" autocomplete="off">
-      <span id="qn"></span><button class="btn" id="q-prev" title="前の候補（Shift+Enter）">▲</button><button class="btn" id="q-next" title="次の候補（Enter）">▼</button>
-      <div id="qpop"></div></div>
-    <div class="grp"><span class="gl">並び</span>
-      <select class="btn" id="v-sort" title="入力順：設計書（入力）の並びのまま／工程区分順：工程区分ごとにまとめ、区分の中は設計書の並び"><option value="input">入力順</option><option value="proc">工程区分順</option></select>
-    </div>
-    <div class="grp ed"><span class="gl">クリック操作</span>
-      <button class="btn" id="b-rel" title="バーを押した順に工程を関連付けます（先行 → 後続）">関連付けモード</button>
-      <button class="btn" id="b-path" title="バーを押した順にパスを引きます">パス設定モード</button>
-      <select class="btn" id="v-kind" title="作成するパスの種類"><option value="plan">予定パスを引く</option><option value="actual">実施パスを引く</option></select>
-    </div>
-    <div class="grp" id="vpw"><button class="btn" id="b-view" title="左の表の項目・バーの文字・パス・まとめのバーなど、表示に関する設定">表示の設定 ▾</button>
+    <div class="rg"><div class="rb">
+      <button class="btn pri ed" id="b-save" data-ic="save" title="保存 (Ctrl+S)"><span class="lb">保存</span></button>
+      <button class="btn ed" id="b-undo" data-ic="undo" title="編集を元に戻す (Ctrl+Z)。アプリを開いてから閉じるまでの編集をさかのぼれます（保存した後も、工事を切り替えて戻った後も使えます）"><span class="lb">元に戻す</span></button>
+      <button class="btn ed" id="b-redo" data-ic="redo" title="元に戻した編集をやり直す (Ctrl+Y／Ctrl+Shift+Z)"><span class="lb">やり直し</span></button>
+      <button class="btn" id="b-proj" data-ic="list" title="工事の一覧・切り替え"><span class="lb">工事一覧</span></button>
+      <button class="btn adm" id="b-imp" data-ic="import" title="積算の入力データリスト（PDF）から工程表のベースを作ります"><span class="lb">入力データリスト取込</span></button>
+      <button class="btn" id="b-io" data-ic="io" title="XML・JSON・CSV などの書き出しと読み込み"><span class="lb">書き出し・読み込み</span></button>
+    </div><div class="rc">ファイル</div></div>
+    <div class="rg ed"><div class="rb">
+      <button class="btn" id="b-add" data-ic="add" title="選んでいる工程の下に、同じ階層の工程を追加"><span class="lb">追加</span></button>
+      <button class="btn" id="b-child" data-ic="child" title="選んでいる工程の下の階層に工程を追加"><span class="lb">子タスク</span></button>
+      <button class="btn danger" id="b-del" data-ic="trash" title="選んでいる工程を削除 (Delete)"><span class="lb">削除</span></button>
+      <span class="sep"></span>
+      <button class="btn" id="b-out" data-ic="outdent" title="階層を1つ上げる"><span class="lb">上の階層へ</span></button>
+      <button class="btn" id="b-in" data-ic="indent" title="直前の工程の子にする（階層を1つ下げる）"><span class="lb">下の階層へ</span></button>
+      <button class="btn" id="b-up" data-ic="up" title="1行上へ移す"><span class="lb">上へ</span></button>
+      <button class="btn" id="b-down" data-ic="down" title="1行下へ移す"><span class="lb">下へ</span></button>
+    </div><div class="rc">行の編集</div></div>
+    <div class="rg"><div class="rb">
+      <button class="btn" id="b-detail" data-ic="detail" title="選んでいる工程の詳細設定（バーの右クリック・ダブルクリック、表の No. のダブルクリックでも開きます）"><span class="lb">詳細設定</span></button>
+      <button class="btn ed" id="b-per" data-ic="sub" title="選んでいる工程（細別など）の下に下位工程（設置・撤去など）を作ります。細別は下位工程の合計になります"><span class="lb">下位工程を作る</span></button>
+      <button class="btn ed" id="b-pin" data-ic="anchor" title="選んでいる工程をアンカー（日程の基準）にする／外す。前後の関連付けした工程はアンカーに合わせて順算・逆算で決まります"><span class="lb">アンカー</span></button>
+    </div><div class="rc">工程の設定</div></div>
+    <div class="rg ed"><div class="rb">
+      <button class="btn" id="b-rel" data-ic="link" title="バーを押した順に工程を関連付けます（先行 → 後続）"><span class="lb">関連付けモード</span></button>
+      <button class="btn" id="b-path" data-ic="path" title="バーを押した順にパスを引きます"><span class="lb">パス設定モード</span></button>
+      <select class="btn" id="v-kind" title="引くパスの種類"><option value="plan">予定パス</option><option value="actual">実施パス</option></select>
+    </div><div class="rc">工程をつなぐ（バーをクリック）</div></div>
+    <div class="rg"><div class="rb">
+      <span class="gl">アウトライン</span><span id="olv" class="grp"></span>
+      <button class="btn" id="b-expand" data-ic="expand" title="すべての階層を開く"><span class="lb">すべて展開</span></button>
+      <select class="btn" id="v-sort" title="並び　入力順：設計書（入力）の並びのまま／工程区分順：工程区分ごとにまとめ、区分の中は設計書の並び"><option value="input">入力順</option><option value="proc">工程区分順</option></select>
+      <span class="sep"></span>
+      <span class="gl" title="チャートの拡大・縮小">拡大</span><input type="range" id="zoom" min="6" max="48" step="1" title="チャートの拡大・縮小">
+      <button class="btn" id="b-today" data-ic="today" title="今日の位置へ移る"><span class="lb">今日へ</span></button>
+      <div class="grp" id="vpw"><button class="btn" id="b-view" data-ic="view" title="左の表の項目・バーの文字・パス・まとめのバー・ボタンの文字など、表示に関する設定"><span class="lb">表示の設定 ▾</span></button>
       <div id="vpop">
         <div class="vs"><b>左の表</b><select class="btn" id="v-show" title="左の表に出す項目（バーの表示は変わりません）"><option value="both">予定・実施</option><option value="plan">予定</option><option value="act">実施</option></select></div>
         <div class="vs"><b>階層の表示</b>
@@ -323,11 +335,23 @@ table.ut td{border-top:1px solid var(--line2)}
           <label class="chk"><input type="checkbox" id="v-ls"> 開始日</label>
           <label class="chk"><input type="checkbox" id="v-le"> 完了日</label>
           <label class="chk"><input type="checkbox" id="v-lact"> 実施の日付</label></div>
+        <div class="vs"><b>ボタン</b>
+          <label class="chk"><input type="checkbox" id="v-icon"> ボタンの文字を隠してアイコンだけにする（カーソルを合わせると機能名が出ます）</label></div>
         <div class="vs"><b>チャート</b>
           <label class="chk"><input type="checkbox" id="v-week"> 休日に網掛けする</label></div>
       </div>
-    </div>
-    <div class="grp"><span class="gl">拡大</span><input type="range" id="zoom" min="6" max="48" step="1"><button class="btn" id="b-today">今日へ</button></div>
+      </div>
+    </div><div class="rc">表示</div></div>
+    <div class="rg" id="qw"><div class="rb">
+      <input class="btn" id="q" type="search" placeholder="工種・細別・歩掛コード など（空白で区切ると AND）" title="工事区分・工種・種別・細別・下位工程の名称、規格、歩掛（コード・名称・条件）から探します。Enter で次、Shift+Enter で前、Esc で消去" autocomplete="off">
+      <span id="qn"></span><button class="btn" id="q-prev" title="前の候補（Shift+Enter）">▲</button><button class="btn" id="q-next" title="次の候補（Enter）">▼</button>
+      <div id="qpop"></div>
+    </div><div class="rc">検索</div></div>
+    <div class="rg"><div class="rb">
+      <button class="btn" id="b-koji" data-ic="info" title="工期・雨休率・事業区分など工事の情報"><span class="lb">工事情報</span></button>
+      <button class="btn adm" id="b-set" data-ic="calendar" title="作業不能期間（出水期など）とバー・パスの色"><span class="lb">作業不能期間・色</span></button>
+      <button class="btn adm" id="b-users" data-ic="users" title="利用者と担当の管理"><span class="lb">利用者管理</span></button>
+    </div><div class="rc">工事の設定</div></div>
   </div>
 </header>
 <main id="main">
@@ -1573,18 +1597,49 @@ function updateUI(){
   {const K=state.settings.koji,a=parse(K.from),b=parse(K.to);$('#projinfo').textContent=(a!=null&&b!=null?`工期 ${fmt(a)}〜${fmt(b)}（${b-a+1}日）`:'工期未設定')+(PROJ?'　'+(FS.name?FS.name+' / ':'')+PROJ.file:'')}
   document.body.classList.toggle('ro',RO||!ME);document.body.classList.toggle('admin',isAdmin());
   const wb=$('#whob');wb.textContent=ME?`${ME.name}（${ROLE[ME.role]}）`:'閲覧のみ';wb.className='whob'+(isAdmin()?' adm-b':'');
-  $('#b-me').textContent=FS.moved?'新しい場所へ':ME?'ログアウト':'ログイン';$('#b-me').title=ME?'ログアウトして閲覧のみに戻ります':'ログインして担当分を編集します';
+  setLbl('#b-me',FS.moved?'新しい場所へ':ME?'ログアウト':'ログイン');$('#b-me').title=ME?'ログアウトして閲覧のみに戻ります':'ログインして担当分を編集します';
   $('#v-sort').value=V.sort;$('#v-show').value=V.show||'both';$('#v-kind').value=V.kind;
   $('#v-crit').checked=V.showCrit!==false;$('#v-lw').checked=V.lblWait;$('#v-lp').checked=V.showPlanLinks;$('#v-la').checked=V.showActLinks;$('#v-ln').checked=V.lblName;$('#v-ls').checked=V.lblStart;$('#v-le').checked=V.lblEnd;$('#v-lact').checked=V.lblAct;$('#v-pbar').checked=V.showParBar!==false;$('#v-subs').checked=!!V.subRows;$('#v-foot').checked=V.showFoot!==false;$('#v-week').checked=!!V.shadeWeek;
   const maxD=maxDepth(),cur=curLevel();
   $('#olv').innerHTML=Array.from({length:maxD+1},(_,i)=>`<button class="btn olv${cur===i+1?' cur':''}" data-lv="${i+1}" title="${['工事区分','工種','種別','細別','下位工程'][i]||'階層'+(i+1)}まで表示（それより下は畳んで1行にまとめる）">${i+1}</button>`).join('');
   $('#zoom').value=DW;$('#b-undo').disabled=!undoS.length;$('#b-redo').disabled=!redoS.length;
-  $('#b-path').classList.toggle('on',mode.path);$('#b-path').textContent=mode.path?'パス設定モード：ON':'パス設定モード';
-  $('#b-rel').classList.toggle('on',mode.rel);$('#b-rel').textContent=mode.rel?'関連付けモード：ON':'関連付けモード';
+  $('#b-path').classList.toggle('on',mode.path);setLbl('#b-path',mode.path?'パス設定モード：ON':'パス設定モード');
+  $('#b-rel').classList.toggle('on',mode.rel);setLbl('#b-rel',mode.rel?'関連付けモード：ON':'関連付けモード');document.body.classList.toggle('icononly',!!V.iconOnly);$('#v-icon').checked=!!V.iconOnly;
   document.body.classList.toggle('pathmode',mode.path);document.body.classList.toggle('relmode',mode.rel);
   $('#pathbar').textContent=mode.rel?'関連付けモード：先行タスク → 後続タスクの順にバーをクリック（続けて押すと連続で関連付け／Escで区切り）':'パス設定モード：バーを順にクリックするとパスがつながります（Escで区切り／パスをクリックするとコメントの入力・削除）';
   const st=$('#savest');st.className=dirty?'dirty':'';st.textContent=saving?'保存中…':dirty?'未保存の変更があります（Ctrl+S で保存）':(state.savedAt?`最新：${new Date(state.savedAt).toLocaleString('ja-JP')}${state.savedBy?' '+state.savedBy+'さんが保存':''}`:'');
 }
+
+/* ---------- ボタンのアイコン（data-ic）。文字は .lb に入れ、title が無ければ文字を title にする ---------- */
+const ICONS={
+  save:'M5 3h11l3 3v15H5z M8 3v6h8V3 M8 21v-7h8v7',
+  undo:'M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3',
+  redo:'M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3',
+  list:'M9 6h12 M9 12h12 M9 18h12 M4 6h1 M4 12h1 M4 18h1',
+  import:'M14 3H6v18h12V7z M14 3v4h4 M12 10v7 M9 14l3 3 3-3',
+  io:'M7 17l-4-4 4-4 M3 13h11 M17 7l4 4-4 4 M21 11H10',
+  add:'M12 5v14 M5 12h14',
+  child:'M5 4v9a3 3 0 0 0 3 3h5 M16 12v8 M12 16h8',
+  trash:'M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3',
+  outdent:'M11 6l-6 6 6 6 M5 12h14',
+  indent:'M13 6l6 6-6 6 M19 12H5',
+  up:'M12 19V5 M6 11l6-6 6 6',
+  down:'M12 5v14 M6 13l6 6 6-6',
+  detail:'M4 6h16 M4 12h16 M4 18h16 M15 4v4 M8 10v4 M17 16v4',
+  sub:'M4 5h16 M6 5v12 M6 11h3 M6 17h3 M12 11h8 M12 17h8',
+  anchor:'M12 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M12 7v14 M8 11h8 M5 14a7 7 0 0 0 14 0',
+  link:'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1 M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  path:'M3 6h6v6h6v6h4 M17 15l3 3-3 3',
+  expand:'M7 9l5-5 5 5 M7 15l5 5 5-5',
+  today:'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4 M11 14h2v2h-2z',
+  view:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 11v5 M12 7.5v.5',
+  calendar:'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4 M9 13l6 5 M15 13l-6 5',
+  users:'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M3 20c0-3 3-5 6-5s6 2 6 5 M16 5a3 3 0 0 1 0 6 M21 20c0-2.5-1.5-4.5-4-5',
+  logout:'M15 4h4v16h-4 M10 8l-4 4 4 4 M6 12h10'};
+function setLbl(sel,t){const b=$(sel);if(!b)return;const l=b.querySelector('.lb');if(l)l.textContent=t;else b.textContent=t;if(b.dataset.ic&&!b.dataset.tt)b.title=t}
+for(const b of document.querySelectorAll('[data-ic]')){const d=ICONS[b.dataset.ic];if(d)b.insertAdjacentHTML('afterbegin',`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`);
+  if(b.title)b.dataset.tt='1';else b.title=b.querySelector('.lb')?.textContent||''}
 
 /* ---------- アウトライン（Excelのように階層ごとに畳む） ---------- */
 const depthOf=t=>{let d=0,p=t.parent;while(p&&d<99){d++;p=byId[p]?.parent}return d};
@@ -2998,6 +3053,7 @@ on('#v-kind','change',e=>{state.view.kind=e.target.value;mode.last=null;renderCh
 const vt=(id,k)=>on(id,'change',e=>{state.view[k]=e.target.checked;saveLocalView();renderChart()});
 vt('#v-crit','showCrit');vt('#v-lp','showPlanLinks');vt('#v-la','showActLinks');vt('#v-ln','lblName');vt('#v-ls','lblStart');vt('#v-le','lblEnd');vt('#v-lact','lblAct');vt('#v-lw','lblWait');vt('#v-pbar','showParBar');
 on('#v-subs','change',e=>{state.view.subRows=e.target.checked;saveLocalView();renderAll(true)});
+on('#v-icon','change',e=>{state.view.iconOnly=e.target.checked;saveLocalView();updateUI()});
 on('#v-foot','change',e=>{state.view.showFoot=e.target.checked;saveLocalView();renderAll(true)});
 on('#b-foot','click',()=>{state.view.footFold=!state.view.footFold;saveLocalView();renderFoot()});
 on('#footb','click',e=>{const tr=e.target.closest('[data-go]');if(tr)jumpTo(tr.dataset.go)});
