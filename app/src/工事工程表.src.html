@@ -1212,9 +1212,13 @@ function printSVG(orient){
       if(lab){g+=T((a+b)/2,yy-.6,`${byId[id].name}　${q.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`);g+=T(a-.5,yy+h*.8,String(num(q.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,yy+h*.8,String(num(q.pe+1)),`font-size="${f2s}" fill="#334"`)}};
     const bh=Math.min(3.2,rh*.36),by=y+rh*.55;
     if(!P)bar(t.id,true,t.cPlan||S.colors.plan,by,bh);
-    else if(t.collapsed){const ls=leafIds(t.id);for(const l of ls)bar(l,ls.length===1,byId[l].cPlan||S.colors.plan,by,bh);
+    else if(t.collapsed){const ls=leafIds(t.id);
+      if(ls.length===1)bar(ls[0],true,byId[ls[0]].cPlan||S.colors.plan,by,bh);
+      else{for(const l of ls){const q=C[l];if(!q||q.ps==null)continue;const a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${by}" width="${Math.max(.4,b-a)}" height="${bh}" fill="${byId[l].cPlan||S.colors.plan}"/>`}
+        const iv=ls.map(l=>C[l]).filter(q=>q&&q.ps!=null).map(q=>[q.ps,q.pe+1]).sort((p,q)=>p[0]-q[0]),un=[];
+        for(const v of iv){const u=un[un.length-1];if(u&&v[0]<=u[1])u[1]=Math.max(u[1],v[1]);else un.push(v.slice())}
+        for(const[p,q]of un)g+=`<rect x="${X2(p)}" y="${by}" width="${Math.max(.4,X2(q)-X2(p))}" height="${bh}" fill="none" stroke="#333" stroke-width=".08"/>`}
       if(ls.length>1){const a=X2(c.ps),b=X2(c.pe+1);g+=T((a+b)/2,by-.6,`${t.name}　${c.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`)+T(a-.5,by+bh*.8,String(num(c.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,by+bh*.8,String(num(c.pe+1)),`font-size="${f2s}" fill="#334"`)}}
-    else if(V.showParBar!==false){const a=X2(c.ps),b=X2(c.pe+1);g+=`<rect x="${a}" y="${by+bh*.3}" width="${Math.max(.4,b-a)}" height="${bh*.4}" fill="${S.colors.parent}"/>`}
   });
   /* 予定パス：前の工程の完了 → 後の工程の開始（線の点は画面と同じ） */
   if(V.showPlanLinks){const bh=Math.min(3.2,rh*.36);
@@ -1240,8 +1244,8 @@ function printSVG(orient){
       const rowsT=[cols.map(c=>c[0]),...data];rowsT.forEach((rr,j)=>{let x=tx;rr.forEach((v,k)=>{g+=`<rect x="${x}" y="${ny}" width="${cols[k][1]}" height="5" fill="${j?'none':'#f1f3f5'}" stroke="#000" stroke-width=".15"/>`+T(x+cols[k][1]/2,ny+3.5,String(v??''),`font-size="2.4" text-anchor="middle"`);x+=cols[k][1]});ny+=5});ny+=4};
     if(G.length)tbl('交通誘導警備員',[['工事区分',42],['工程',36],['使用期間',44],['総日数',14],['1＋雨休率',16],['計上員数',58],['備考',14]],
       G.map(x=>[x.area,x.t.name,`${fmt(x.c.ps)}〜${fmt(x.c.pe)}`,x.dur,f2(1+x.rate),`${Math.round(x.w*10)/10}≒${x.wc}${x.n!=null?`×${x.n}人日＝${x.pd}人日`:'日×（人数未入力）'}`,x.note]));
-    if(Rr.length)tbl('仮設材（賃料期間）',[['工事区分',42],['仮設材',34],['設置の工程',40],['撤去の工程',40],['賃料期間（設置完了〜撤去開始）',50],['日数',14]],
-      Rr.map(r=>[r.area,r.mats.join('・'),r.as.map(t=>t.name).join('・'),r.bs.map(t=>t.name).join('・'),`${fmt(r.ca.pe)}〜${fmt(r.cb.ps)}`,r.days+'日']));
+    if(Rr.length)tbl('仮設材（賃料期間）',[['工事区分',42],['仮設材',40],['賃料期間（設置完了〜撤去開始）',54],['日数',16]],
+      Rr.map(r=>[r.area,r.mats.join('・'),`${fmt(r.ca.pe)}〜${fmt(r.cb.ps)}`,r.days+'日']));
   }
   const defs=`<defs><marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="2.2" markerHeight="2.2" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${S.colors.linkPlan}"/></marker></defs>`;
   return{svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}" font-family="BIZ UDPGothic,Yu Gothic,Meiryo,sans-serif">${defs}${g}</svg>`,L,rows:rows.length,d0,d1};
@@ -1256,7 +1260,7 @@ function openPrint(){
 <label class="chk"><input type="checkbox" id="pv-note"${PR.note?' checked':''}> 特記事項（交通誘導警備員・仮設材の賃料期間）を入れる</label>
 <p class="hint">行は画面のアウトラインどおりです（例：アウトライン3なら種別まで）。畳んだ行は1行にまとめ、下の工程のバーをその行に描きます。行を減らしたいときはアウトラインを変えてから開き直してください。<br>パスは「表示の設定」で予定パスを出しているときに印刷します。</p>
 <p class="hint" id="pv-info"></p>
-<p class="hint">印刷の画面で、用紙サイズを A3 にし、余白は「なし」または「既定」、倍率は100%にしてください。「PDFに保存」を選ぶと PDF にできます。</p>
+<p class="hint" style="color:#b45309">用紙はプリンターの設定が優先されます。印刷の画面の「詳細設定」で用紙サイズを <b>A3</b>、倍率を <b>100%</b> にしてください（DocuWorks Printer などはプロパティの用紙サイズも A3 に）。送信先を「PDFに保存」にすると、そのまま A3 の PDF になります。</p>
 </div><div class="pvp" id="pv-prev"></div></div>
 <div class="mf"><span class="sp"></span><button class="btn" id="pv-cancel">閉じる</button><button class="btn pri" id="pv-go">印刷する</button></div>`,true);
   $('#pv-o').value=PR.o;draw();
