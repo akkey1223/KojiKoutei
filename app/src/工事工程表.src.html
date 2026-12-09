@@ -180,6 +180,9 @@ svg text{font-family:inherit}
 .pv .pvo{flex:none;width:250px;display:flex;flex-direction:column;gap:8px}
 .pv .pvp{flex:1;overflow:auto;max-height:70vh;background:#e9ecef;padding:10px;text-align:center}
 .pv .pvp svg{background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.25);max-width:100%;height:auto}
+#relmenu{display:none;position:fixed;z-index:60;min-width:260px;max-width:520px;max-height:60vh;overflow:auto;background:var(--bg);border:1px solid #8a929c;border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+#relmenu .h{font-weight:700;padding:2px 2px 6px}#relmenu .it{display:flex;align-items:center;gap:8px;padding:3px 2px;border-top:1px solid #eee}#relmenu .it span{flex:1}
+#relmenu .it button{flex:none}#relmenu .ft{color:#667;padding-top:6px;border-top:1px solid #eee}
 #relinfo{display:none;position:absolute;right:16px;bottom:14px;z-index:5;max-width:min(460px,70%);background:var(--bg);border:1px dashed #8a929c;border-radius:6px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);pointer-events:none}
 #relinfo ul{margin:4px 0;padding-left:16px}
 #relinfo small{color:var(--mut)}
@@ -365,7 +368,7 @@ table.ut td{border-top:1px solid var(--line2)}
 <main id="main">
   <div id="left"><div id="lhead"></div><div id="lbody"><div id="lin"></div><div id="dropind"></div></div></div>
   <div id="split" title="ドラッグで幅を変更"></div>
-  <div id="right"><div id="rhead"><svg id="hsvg"></svg></div><div id="rbody"><svg id="csvg"></svg></div><div id="pathbar"></div><div id="relinfo"></div></div>
+  <div id="right"><div id="rhead"><svg id="hsvg"></svg></div><div id="rbody"><svg id="csvg"></svg></div><div id="pathbar"></div><div id="relinfo"></div></div><div id="relmenu"></div>
 </main>
 <div id="foot"><div class="fh"><button class="btn" id="b-foot" title="一番下の欄を畳む／開く">▾</button><b>集計</b><span>交通誘導員の人数と仮設材の賃料期間（行を押すとその工程へ移ります。対象・人数・仮設材の設置／撤去は各工程の詳細設定で指定します。仮設材は工程名の「設置」「撤去」などから自動で拾い、予定パス（無ければ関連付け）の接続で組にします）</span></div><div class="fb" id="footb"></div></div>
 <div id="printv"></div>
@@ -1161,7 +1164,7 @@ function updateUI(){
   $('#b-path').classList.toggle('on',mode.path);setLbl('#b-path',mode.path?'パス設定モード：ON':'パス設定モード');
   $('#b-rel').classList.toggle('on',mode.rel);setLbl('#b-rel',mode.rel?'関連付けモード：ON':'関連付けモード');document.body.classList.toggle('icononly',!!V.iconOnly);$('#v-icon').checked=!!V.iconOnly;
   document.body.classList.toggle('pathmode',mode.path);document.body.classList.toggle('relmode',mode.rel);
-  $('#pathbar').textContent=mode.rel?'関連付けモード：先行タスク → 後続タスクの順にバーをクリック（続けて押すと連続で関連付け／Escで区切り）':'パス設定モード：バーを順にクリックするとパスがつながります（Escで区切り／パスをクリックするとコメントの入力・削除）';
+  $('#pathbar').textContent=mode.rel?'関連付けモード：先行タスク → 後続タスクの順にバーをクリック（続けて押すと連続で関連付け／Escで区切り）。右クリックで関連付けを外す':'パス設定モード：バーを順にクリックするとパスがつながります（Escで区切り／パスをクリックするとコメントの入力・削除）';
   const st=$('#savest');st.className=dirty?'dirty':'';st.textContent=saving?'保存中…':dirty?'未保存の変更があります（Ctrl+S で保存）':(state.savedAt?`最新：${new Date(state.savedAt).toLocaleString('ja-JP')}${state.savedBy?' '+state.savedBy+'さんが保存':''}`:'');
 }
 
@@ -1699,7 +1702,7 @@ ${hasQ?`<span style="width:16px"></span><label><input type="radio" name="pp-how"
 function togglePin(){const t=sel&&byId[sel];if(!t){toast('アンカーにする工程を選んでください');return}if((kids[t.id]||[]).length){toast('アンカーにできるのは末端の工程（子タスクの無い行）だけです');return}if(!owns(t.id))return deny();
   const on=!t.pin;mutate(()=>{if(on)t.pin=iso(C[t.id].ps);else delete t.pin});toast(on?`「${t.name}」をアンカーにしました。関連付けでつながる工程はこの工程に合わせて決まります`:`「${t.name}」のアンカーを外しました`)}
 function select(id){sel=id;for(const e of lin.querySelectorAll('.row.sel,.mhead.sel'))e.classList.remove('sel');if(id)lin.querySelector(`.row[data-id="${id}"],.mhead[data-id="${id}"]`)?.classList.add('sel');renderChart()}
-function setMode(m){if(m&&RO){deny();return}mode.path=m==='path';mode.rel=m==='rel';mode.last=null;updateUI();renderChart();if(m)toast(m==='rel'?'基準にするタスクのバーをクリックしてください':'バーを順にクリックしてください')}
+function setMode(m){hideRelMenu();if(m&&RO){deny();return}mode.path=m==='path';mode.rel=m==='rel';mode.last=null;updateUI();renderChart();if(m)toast(m==='rel'?'基準にするタスクのバーをクリックしてください':'バーを順にクリックしてください')}
 function pathClick(t){
   if(!mode.last)mode.last=t.id;
   else if(mode.last===t.id)mode.last=null;
@@ -1750,6 +1753,41 @@ function relHard(a,b){
   if(subtreeIds(a).has(b)||subtreeIds(b).has(a))return'親タスクとその下位タスクの間では関連付けできません（親のバーは子のバーを投影したものです）';
   return'';
 }
+/* ---- 関連付けを外す（関連付けモードで右クリック） ---- */
+const RKEY={startRule:'開始日',endRule:'完了日',deadline:'期限'};
+/* 工程 id（上位工程なら下の工程すべて）にかかわる関連付けの一覧。other を渡すと、その工程との間のものだけ */
+function relsOf(id,other){const A=subtreeIds(id),B=other?subtreeIds(other):null,out=[];
+  for(const t of state.tasks)for(const k of['startRule','endRule','deadline']){const r=t[k];if(!r||r.type!=='rel')continue;
+    for(const e of r.refs||[]){if(!byId[e.ref])continue;const inT=A.has(t.id),inR=A.has(e.ref);
+      if(B?((inT&&B.has(e.ref))||(inR&&B.has(t.id))):(inT!==inR))out.push({t:t.id,k,ref:e.ref,base:e.base})}}
+  return out}
+const relText=x=>`「${nm(x.ref)}」の${x.base==='start'?'開始日':'完了日'} → 「${nm(x.t)}」の${RKEY[x.k]}`;
+/* 関連付けを外す。基準が無くなった決め方は、今の日付を指定した形にして日程が飛ばないようにする。同じ向きの予定パスも消す */
+function rmRels(list){
+  const bad=list.find(x=>!owns(x.t));if(bad){deny(`「${nm(bad.t)}」の担当者か管理者だけが関連付けを外せます`);return false}
+  mutate(()=>{for(const x of list){const t=byId[x.t],r=t&&t[x.k];if(!r||r.type!=='rel')continue;
+      r.refs=(r.refs||[]).filter(e=>!(e.ref===x.ref&&e.base===x.base));
+      if(!r.refs.length){const c=C[t.id]||{};
+        if(x.k==='deadline')t.deadline=r.date?{type:'fixed',date:r.date}:null;
+        else if(x.k==='startRule')t.startRule={type:'fixed',date:r.date||(c.ps!=null?iso(c.ps):'')};
+        else{if(t.anchor==='both')t.anchor='start';t.endRule={type:'fixed',date:r.date||(t.anchor==='end'&&c.pe!=null?iso(c.pe):'')}}}
+      state.links=state.links.filter(l=>!(l.kind==='plan'&&((l.from===x.ref&&l.to===x.t)||(l.from===x.t&&l.to===x.ref))))}});
+  return true}
+function hideRelMenu(){const m=$('#relmenu');if(m)m.style.display='none'}
+function showRelMenu(id,ev){const m=$('#relmenu'),list=relsOf(id);
+  m.innerHTML=`<div class="h">「${esc(nm(id))}」の関連付け（${list.length}件）</div>`+(list.length?list.map((x,i)=>`<div class="it"><span>${esc(relText(x))}</span><button class="btn" data-rx="${i}">外す</button></div>`).join('')
+    +(list.length>1?`<div class="it"><span></span><button class="btn danger" data-rx="all">すべて外す</button></div>`:''):'<div class="ft">関連付けはありません</div>')
+    +`<div class="ft">2つのバーの間だけ外すときは、1つ目を左クリックしてから2つ目を右クリック</div>`;
+  m.style.display='block';const W=innerWidth,H=innerHeight,r=m.getBoundingClientRect();
+  m.style.left=Math.max(4,Math.min(ev.clientX,W-r.width-8))+'px';m.style.top=Math.max(4,Math.min(ev.clientY,H-r.height-8))+'px';
+  m.onclick=e=>{const b=e.target.closest('[data-rx]');if(!b)return;const v=b.dataset.rx,sel2=v==='all'?list:[list[+v]];
+    if(rmRels(sel2)){toast(`関連付けを${sel2.length}件外しました（元に戻す：Ctrl+Z）`);if(v==='all'||list.length<=1)hideRelMenu();else showRelMenu(id,ev)}}}
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#relmenu'))hideRelMenu()},true);
+function relRightClick(t,ev){
+  if(mode.last&&mode.last!==t.id){const a=mode.last,list=relsOf(a,t.id);mode.last=null;renderChart();
+    if(!list.length){toast(`「${nm(a)}」と「${nm(t.id)}」の間に関連付けはありません`);return}
+    if(rmRels(list))toast(`「${nm(a)}」と「${nm(t.id)}」の関連付けを外しました${list.length>1?`（${list.length}件）`:''}（元に戻す：Ctrl+Z）`);return}
+  mode.last=null;renderChart();showRelMenu(t.id,ev)}
 function findPath(a,b){
   const seen=new Set();
   const dfs=id=>{if(id===b)return[];if(seen.has(id))return null;seen.add(id);const t=byId[id];if(!t)return null;
@@ -1927,7 +1965,7 @@ function hit(p,tg){
 csvg.addEventListener('pointerdown',e=>{
   {const h0=hit(pt(e),e.target);if(h0&&String(h0.t.id).startsWith('grp:')){if(e.button===0&&!mode.rel&&!mode.path)select(h0.t.id);return}}
   if(e.button!==0)return;const p=pt(e);
-  if(mode.rel){const h=hit(p,e.target);if(h)relClick(h.t);return}
+  if(mode.rel){if(e.button!==0)return;const h=hit(p,e.target);if(h)relClick(h.t);return}
   if(mode.path){const lkEl=e.target.closest('[data-link]');if(lkEl){openLink(lkEl.dataset.link);return}
     const h=hit(p,e.target);if(h)pathClick(h.t);return}
   const h=hit(p,e.target);if(!h){select(null);return}
@@ -1995,7 +2033,9 @@ csvg.addEventListener('mouseleave',()=>hov(null));
 lin.addEventListener('mouseover',e=>{const r=e.target.closest('.row.sub');hov(r?r.dataset.id:null)});
 lin.addEventListener('mouseleave',()=>hov(null));
 /* 右クリック：バーの上ならそのバーのタスクの詳細設定を開く（畳んだ行に子のバーが並んでいるときは、押したバーのタスク）。バーの外はブラウザのメニューのまま */
-csvg.addEventListener('contextmenu',e=>{if(drag)return;const h=hit(pt(e),e.target);if(!h||!h.type)return;e.preventDefault();if(mode.last){mode.last=null}select(h.t.id);openDetail(h.t.id)});
+csvg.addEventListener('contextmenu',e=>{if(drag)return;const h=hit(pt(e),e.target);
+  if(mode.rel){e.preventDefault();if(h&&h.type&&!String(h.t.id).startsWith('grp:'))relRightClick(h.t,e);return}   /* 関連付けモードの右クリックは関連付けを外す */
+  if(!h||!h.type)return;e.preventDefault();if(mode.last){mode.last=null}select(h.t.id);openDetail(h.t.id)});
 
 /* ---------- 表の操作 ---------- */
 /* 右クリック：工程区分を分けるかどうか聞く（Shift を押しながらならブラウザのメニュー） */
@@ -2759,7 +2799,7 @@ on('#v-week','change',e=>{state.view.shadeWeek=e.target.checked;saveLocalView();
 /* 表示の設定：ボタンで開閉。外側を押すか Esc で閉じる（変更はその場で反映） */
 on('#b-view','click',e=>{e.stopPropagation();$('#vpop').classList.toggle('open')});
 document.addEventListener('pointerdown',e=>{const p=$('#vpop');if(p.classList.contains('open')&&!e.target.closest('#vpw'))p.classList.remove('open')});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#vpop').classList.remove('open')});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#vpop').classList.remove('open');hideRelMenu()}});
 on('#zoom','input',e=>{const d0=R.from+(rbody.scrollLeft+rbody.clientWidth/2)/DW;DW=+e.target.value;state.view.dw=DW;renderHead();renderChart();rbody.scrollLeft=(d0-R.from)*DW-rbody.clientWidth/2});
 on('#zoom','change',()=>saveLocalView());
 const goToday=()=>{rbody.scrollLeft=Math.max(0,X(todayN)-rbody.clientWidth/3)};
