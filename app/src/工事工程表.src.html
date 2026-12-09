@@ -143,6 +143,21 @@ svg text{font-family:inherit}
 #qpop .qx{padding:6px 12px;font-size:12px;color:var(--mut)}
 .row.qhit>.c.name,.mhead.qhit{background:#fff6c7}
 .row.qin>.c.name{box-shadow:inset 3px 0 0 #f0b400}
+#foot{flex:none;border-top:2px solid var(--line2);background:var(--panel);max-height:34vh;display:flex;flex-direction:column}
+#foot.hide{display:none}
+#foot .fh{display:flex;align-items:center;gap:10px;padding:3px 10px;font-size:12px;color:var(--mut);border-bottom:1px solid var(--line)}
+#foot .fh b{color:var(--ink);font-size:13px}
+#foot .fb{overflow:auto;padding:6px 10px 10px;display:flex;flex-wrap:wrap;gap:10px 28px;align-items:flex-start}
+#foot.fold .fb{display:none}
+#foot h4{margin:2px 0 4px;font-size:13px}
+#foot table{border-collapse:collapse;font-size:12px}
+#foot th,#foot td{border:1px solid var(--line2);padding:2px 7px;white-space:nowrap}
+#foot th{background:var(--field);font-weight:600}
+#foot td.n{text-align:right}
+#foot tr[data-go]{cursor:pointer}
+#foot tr[data-go]:hover td{background:var(--sel)}
+#foot tr.tot td{font-weight:700;background:var(--field)}
+#foot .warn{color:#c0392b}
 #relinfo{display:none;position:absolute;right:16px;bottom:14px;z-index:5;max-width:min(460px,70%);background:var(--bg);border:1px dashed #8a929c;border-radius:6px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);pointer-events:none}
 #relinfo ul{margin:4px 0;padding-left:16px}
 #relinfo small{color:var(--mut)}
@@ -296,6 +311,7 @@ table.ut td{border-top:1px solid var(--line2)}
         <div class="vs"><b>左の表</b><select class="btn" id="v-show" title="左の表に出す項目（バーの表示は変わりません）"><option value="both">予定・実施</option><option value="plan">予定</option><option value="act">実施</option></select></div>
         <div class="vs"><b>階層の表示</b>
           <label class="chk"><input type="checkbox" id="v-pbar"> 親の行のまとめのバー（工事区分〜細別など、下の工程をまとめた黒いバー）</label>
+          <label class="chk"><input type="checkbox" id="v-foot"> 一番下に集計の欄（交通誘導員・仮設材の賃料期間）を出す</label>
           <label class="chk"><input type="checkbox" id="v-subs"> 畳んだ行の下に、子（細別など）の行を番号つきで並べる（外すと1行にまとめ、縦をコンパクトに）</label></div>
         <div class="vs"><b>パス</b>
           <label class="chk"><input type="checkbox" id="v-crit"> クリティカルパス</label>
@@ -319,6 +335,7 @@ table.ut td{border-top:1px solid var(--line2)}
   <div id="split" title="ドラッグで幅を変更"></div>
   <div id="right"><div id="rhead"><svg id="hsvg"></svg></div><div id="rbody"><svg id="csvg"></svg></div><div id="pathbar"></div><div id="relinfo"></div></div>
 </main>
+<div id="foot"><div class="fh"><button class="btn" id="b-foot" title="一番下の欄を畳む／開く">▾</button><b>集計</b><span>交通誘導員の人数と仮設材の賃料期間（行を押すとその工程へ移ります。対象・人数は各工程の詳細設定で変えられます）</span></div><div class="fb" id="footb"></div></div>
 <div id="gate"><div id="gbox"></div></div>
 <div id="tip"></div>
 <div id="toast"></div>
@@ -1035,7 +1052,7 @@ function renderAll(keepRange){
   if(ae&&lin.contains(ae)&&ae.dataset.k)fk={id:ae.closest('.row')?.dataset.id,k:ae.dataset.k};
   recompute();ROWS=buildRows();
   if(!keepRange||!R)R=calcRange();
-  renderLeft();renderHead();renderChart();updateUI();
+  renderLeft();renderHead();renderChart();renderFoot();updateUI();
   if(fk){const el=lin.querySelector(`.row[data-id="${fk.id}"] [data-k="${fk.k}"]`);if(el)el.focus({preventScroll:true})}
   lbody.scrollTop=rbody.scrollTop;
 }
@@ -1047,7 +1064,7 @@ function updateUI(){
   const wb=$('#whob');wb.textContent=ME?`${ME.name}（${ROLE[ME.role]}）`:'閲覧のみ';wb.className='whob'+(isAdmin()?' adm-b':'');
   $('#b-me').textContent=FS.moved?'新しい場所へ':ME?'ログアウト':'ログイン';$('#b-me').title=ME?'ログアウトして閲覧のみに戻ります':'ログインして担当分を編集します';
   $('#v-sort').value=V.sort;$('#v-show').value=V.show||'both';$('#v-kind').value=V.kind;
-  $('#v-crit').checked=V.showCrit!==false;$('#v-lw').checked=V.lblWait;$('#v-lp').checked=V.showPlanLinks;$('#v-la').checked=V.showActLinks;$('#v-ln').checked=V.lblName;$('#v-ls').checked=V.lblStart;$('#v-le').checked=V.lblEnd;$('#v-lact').checked=V.lblAct;$('#v-pbar').checked=V.showParBar!==false;$('#v-subs').checked=!!V.subRows;$('#v-week').checked=!!V.shadeWeek;
+  $('#v-crit').checked=V.showCrit!==false;$('#v-lw').checked=V.lblWait;$('#v-lp').checked=V.showPlanLinks;$('#v-la').checked=V.showActLinks;$('#v-ln').checked=V.lblName;$('#v-ls').checked=V.lblStart;$('#v-le').checked=V.lblEnd;$('#v-lact').checked=V.lblAct;$('#v-pbar').checked=V.showParBar!==false;$('#v-subs').checked=!!V.subRows;$('#v-foot').checked=V.showFoot!==false;$('#v-week').checked=!!V.shadeWeek;
   const maxD=maxDepth(),cur=curLevel();
   $('#olv').innerHTML=Array.from({length:maxD+1},(_,i)=>`<button class="btn olv${cur===i+1?' cur':''}" data-lv="${i+1}" title="${['工事区分','工種','種別','細別','下位工程'][i]||'階層'+(i+1)}まで表示（それより下は畳んで1行にまとめる）">${i+1}</button>`).join('');
   $('#zoom').value=DW;$('#b-undo').disabled=!undoS.length;$('#b-redo').disabled=!redoS.length;
@@ -1104,7 +1121,11 @@ function markHits(){
     e.classList.toggle('qhit',hs.has(id));e.classList.toggle('qin',!hs.has(id)&&inn.has(id)&&!!byId[id]?.collapsed)}
 }
 function qGo(j){
-  if(!Q.ids.length)return;Q.i=(j+Q.ids.length)%Q.ids.length;const id=Q.ids[Q.i],t=byId[id];if(!t)return;
+  if(!Q.ids.length)return;Q.i=(j+Q.ids.length)%Q.ids.length;jumpTo(Q.ids[Q.i]);qList();
+}
+/* 上の階層を開いて、その工程の行とバーが見える位置へ移る */
+function jumpTo(id){
+  const t=byId[id];if(!t)return;
   let p=t.parent,g=0;while(p&&byId[p]&&g++<20){byId[p].collapsed=false;p=byId[p].parent}
   if(state.view.sort==='proc'){for(const l of(kids[id]||[]).length?leafIds(id):[id]){const L=byId[l];if(L)GCOL.delete('grp:'+grpOf(L))}}
   saveLocalView();renderAll(true);
@@ -1114,7 +1135,44 @@ function qGo(j){
   select(id);
   if(r){const y=r.subs&&!r.compact?r.top+MH+r.subs.findIndex(y=>y.id===id)*RH:r.top;if(y<rbody.scrollTop+20||y>rbody.scrollTop+rbody.clientHeight-60)rbody.scrollTop=Math.max(0,y-rbody.clientHeight/3)}
   const c=C[id];if(c&&c.ps!=null&&isFinite(c.ps)){const x=X(c.ps);if(x<rbody.scrollLeft||x>rbody.scrollLeft+rbody.clientWidth-40)rbody.scrollLeft=Math.max(0,x-DW*7)}
-  qList();
+}
+
+/* ---------- 一番下の集計の欄（交通誘導員・仮設材の賃料期間） ----------
+   交通誘導員：名称に「交通誘導」「誘導員」「誘導警備」「交通管理」を含む工程（詳細設定で入れる／外すを変えられる）。
+     計上員数＝切り上げ（総日数÷（1＋雨休率））×1日の人数。総日数はバーの暦日数、雨休率はその工程の雨休率（空欄なら工事の既定）
+   仮設材：同じ親の下で、名称の「設置」と「撤去」だけが違う工程を1組にする（例：敷鉄板設置／敷鉄板撤去、下位工程の 設置／撤去）。
+     賃料期間＝設置の完了日〜撤去の開始日。日数は設置完了の翌日から撤去開始の前日まで（添付の工程表の 232〜297 で 65日 と同じ数え方） */
+const GUARD_RE=/交通誘導|誘導員|誘導警備|交通管理/;
+const isGuard=t=>t&&!(kids[t.id]||[]).length&&!t.frame&&(t.guard&&t.guard.on!=null?!!t.guard.on:GUARD_RE.test(t.name||''));
+const topOf=t=>{let x=t,g=0;while(x.parent&&byId[x.parent]&&g++<20)x=byId[x.parent];return x};
+const areaOf=t=>{const a=topOf(t);return a===t?'':a.name+(a.spec?'（'+a.spec+'）':'')};
+const pathOf=t=>{const a=[];let p=t.parent,g=0;while(p&&byId[p]&&byId[p].parent&&g++<20){a.unshift(byId[p].name);p=byId[p].parent}return a};
+function guardRows(){
+  const out=[];
+  for(const t of FULL){if(!isGuard(t))continue;const c=C[t.id];if(!c)continue;
+    const rate=+c.rate||0,n=t.guard&&+t.guard.n>0?+t.guard.n:null,d=c.dur,w=d/(1+rate),wc=Math.ceil(w-1e-9);
+    out.push({t,c,area:areaOf(t),rate,n,dur:d,w,wc,pd:n?wc*n:null,note:(t.guard&&t.guard.note)||'昼間'})}
+  return out;
+}
+const rentKey=nm=>String(nm||'').replace(/設置|撤去/g,'').replace(/[・･、,\s　()（）]/g,'');
+function rentalRows(){
+  const out=[],used=new Set();
+  for(const P of [{id:'root'},...FULL]){const ch=(kids[P.id]||[]).filter(x=>!(kids[x.id]||[]).length&&!x.frame&&x.rental!==false);
+    const st=ch.filter(x=>/設置/.test(x.name)&&!/撤去/.test(x.name)),rm=ch.filter(x=>/撤去/.test(x.name)&&!/設置/.test(x.name));
+    for(const a of st){if(used.has(a.id))continue;const k=rentKey(a.name);const b=rm.find(x=>!used.has(x.id)&&rentKey(x.name)===k);if(!b)continue;used.add(a.id);used.add(b.id);
+      const ca=C[a.id],cb=C[b.id];if(!ca||!cb)continue;
+      const name=(a.name.replace(/設置/g,'').replace(/[・･]$/,'').trim())||(byId[P.id]?byId[P.id].name:'');
+      out.push({a,b,ca,cb,name:name||a.name,area:areaOf(a),days:cb.ps-ca.pe-1})}}
+  return out;
+}
+function renderFoot(){
+  const F=$('#foot'),V=state.view;F.classList.toggle('hide',V.showFoot===false);if(V.showFoot===false)return;
+  F.classList.toggle('fold',!!V.footFold);$('#b-foot').textContent=V.footFold?'▸':'▾';if(V.footFold)return;
+  const G=guardRows(),Rr=rentalRows(),f1=x=>Math.round(x*10)/10;
+  let h='';
+  h+=`<div><h4>交通誘導警備員</h4>${G.length?`<table><tr><th>工事区分</th><th>工程</th><th>使用期間</th><th>総日数</th><th>1＋雨休率</th><th>1日の人数</th><th>計上員数</th><th>備考</th></tr>${G.map(g=>`<tr data-go="${g.t.id}" title="${esc(WBS[g.t.id]+' '+[...pathOf(g.t),g.t.name].join(' ＞ '))}"><td>${esc(g.area)}</td><td>${esc(g.t.name)}</td><td>${fmt(g.c.ps)} 〜 ${fmt(g.c.pe)}</td><td class="n">${g.dur}日</td><td class="n">${f2(1+g.rate)}</td><td class="n">${g.n!=null?g.n+'人':'<span class="warn">未入力</span>'}</td><td>${f1(g.w)}≒${g.wc}${g.n!=null?`×${g.n}人日＝<b>${g.pd}人日</b>`:'日×（人数）'}</td><td>${esc(g.note)}</td></tr>`).join('')}${G.length>1&&G.every(g=>g.pd!=null)?`<tr class="tot"><td colspan="6">合計</td><td>${G.reduce((a,g)=>a+g.pd,0)}人日</td><td></td></tr>`:''}</table>`:'<small>対象の工程がありません（名称に「交通誘導」「交通管理」などを含む工程か、詳細設定で集計に入れた工程が対象です）</small>'}</div>`;
+  h+=`<div><h4>仮設材（賃料期間）</h4>${Rr.length?`<table><tr><th>工事区分</th><th>仮設材</th><th>設置</th><th>撤去</th><th>賃料期間（設置完了〜撤去開始）</th><th>日数</th></tr>${Rr.map(r=>`<tr data-go="${r.a.id}" title="${esc([...pathOf(r.a),r.a.name].join(' ＞ ')+' ／ '+r.b.name)}"><td>${esc(r.area)}</td><td>${esc(r.name)}</td><td>${fmt(r.ca.ps)} 〜 ${fmt(r.ca.pe)}</td><td>${fmt(r.cb.ps)} 〜 ${fmt(r.cb.pe)}</td><td>${fmt(r.ca.pe)} 〜 ${fmt(r.cb.ps)}</td><td class="n">${r.days>=0?`<b>${r.days}日</b>`:`<span class="warn">${r.days}日（撤去が設置より前）</span>`}</td></tr>`).join('')}</table>`:'<small>対象の組がありません（同じ親の下に、名称の「設置」と「撤去」だけが違う工程があると1組になります）</small>'}</div>`;
+  $('#footb').innerHTML=h;
 }
 {let h=null;
   $('#q').addEventListener('input',e=>{clearTimeout(h);h=setTimeout(()=>{qFind(e.target.value);qList();markHits()},150)});
@@ -1748,6 +1806,7 @@ ${t.frame?`<p class="hint" style="color:#b45309">${esc(FRAME[t.frame])}は日数
 <p class="hint" id="d-calc">${esc(durText(t,c))}</p>
 <div class="rr"><label><input type="checkbox" id="d-rst"${t.restricted!==false?' checked':''}> 作業不能期間（${esc(S.periods.map(p=>p.name).join('、')||'未設定')}）には施工しない</label></div>
 <p class="hint">暦日数＝切り上げ（（施工日数＋施工日数×雨休率）÷班数）。施工日数は端数のまま使います（切り上げた施工日数は下位工程への配分に使います）。下位工程の施工日数の合計が親と同じときは、親の暦日数を下位工程に配分します。土日祝は雨休率に含まれるため、カレンダーでは数えません。準備工・後片付け工など雨休を見込まないものは雨休率を 0 にします。</p>
+${!P&&!t.frame?`<h3>一番下の集計</h3><div class="g2"><label><input type="checkbox" id="d-gon"${isGuard(t)?' checked':''}> 交通誘導員として集計する</label><label>1日の人数<input type="number" id="d-gn" min="0" step="1" value="${esc(t.guard&&t.guard.n!=null?t.guard.n:'')}"></label><label>備考（昼間・夜間など）<input id="d-gnote" value="${esc((t.guard&&t.guard.note)||'')}" placeholder="昼間"></label>${/設置|撤去/.test(t.name)?`<label><input type="checkbox" id="d-rent"${t.rental!==false?' checked':''}> 仮設材の賃料期間に入れる（同じ親の下の「設置」「撤去」の組）</label>`:''}</div><p class="hint">交通誘導員の計上員数＝切り上げ（暦日数÷（1＋雨休率））×1日の人数。名称に「交通誘導」「交通管理」などを含む工程は最初から集計に入っています。</p>`:''}
 ${bk.length?`<h3>歩掛（${bk.length}件）${PB?`<small>　「${esc(PB.name)}」の歩掛。日数に使う歩掛は下位工程ごとに選べます（日当り施工量・数量比の変更は「${esc(PB.name)}」とほかの下位工程にも反映）</small>`:''}</h3><div id="d-buk">${bukRows(t,bk,null)}</div><p class="hint" id="d-mst"></p>`:''}
 ${ruleUI('s','開始日の決め方',c.ps,'日付と関連タスクの両方にチェックすると、「前工程が終わった翌日」と「決められた日付」のうち遅い方（最も遅い日）から開始します。「完了日から +1日」で翌日（作業不能期間の対象なら期間明けの日）です。')}
 ${ruleUI('e','完了日の決め方',c.pe,'完了日で拘束するときに使います。')}
@@ -1819,7 +1878,9 @@ ${lks.length?`<ul class="lst">${lks.map(l=>`<li><span>${l.kind==='plan'?'予定'
       if(!sR)sR=t.startRule&&t.startRule.type?t.startRule:{type:'fixed',date:iso(c.ps)};
       if(!eR)eR=t.endRule&&t.endRule.type&&(t.endRule.date||t.endRule.refs)?t.endRule:{type:'fixed',date:iso(c.pe)};}
     mutate(()=>{t.name=g('name').value;t.spec=g('spec').value;t.qty=g('qty').value===''?'':+g('qty').value;t.unit=g('unit').value;if(isAdmin())t.who=g('who').value;setProc(t,g('proc').value);t.note=g('note').value;
-      if(!P){t.anchor=anc;t.startRule=sR;if(pin)t.pin=pinD||iso(c.ps);else delete t.pin;t.endRule=eR;t.deadline=dR;t.durSrc=dsrc();if(PB){t.bukUse=bk.map(b=>!!b.use);t.buk=[];PB.buk=bk.map((b,i)=>Object.assign({},b,{use:!!((PB.buk||[])[i]||{}).use}))}else t.buk=bk;t.daily=g('daily').value===''?'':+g('daily').value;if(+g('work').value>0)t.work=Math.round(+g('work').value*100)/100;t.parties=Math.max(1,Math.round(+g('pt').value||1));t.rainRate=g('rate').value===''?'':+g('rate').value;if(anc!=='both'&&t.durSrc==='fixed')t.dur=Math.max(1,Math.round(+g('dur').value||1));t.restricted=g('rst').checked;t.as=g('as').value;t.ae=t.as?g('ae').value:'';t.prog=clamp(Math.round(+g('prog').value||0),0,100)}
+      if(!P){t.anchor=anc;t.startRule=sR;if(pin)t.pin=pinD||iso(c.ps);else delete t.pin;t.endRule=eR;t.deadline=dR;t.durSrc=dsrc();if(PB){t.bukUse=bk.map(b=>!!b.use);t.buk=[];PB.buk=bk.map((b,i)=>Object.assign({},b,{use:!!((PB.buk||[])[i]||{}).use}))}else t.buk=bk;t.daily=g('daily').value===''?'':+g('daily').value;if(+g('work').value>0)t.work=Math.round(+g('work').value*100)/100;t.parties=Math.max(1,Math.round(+g('pt').value||1));t.rainRate=g('rate').value===''?'':+g('rate').value;if(anc!=='both'&&t.durSrc==='fixed')t.dur=Math.max(1,Math.round(+g('dur').value||1));t.restricted=g('rst').checked;
+        if(g('gon')){const on=g('gon').checked,auto=GUARD_RE.test(t.name||''),n=g('gn').value,nt=g('gnote').value.trim();const G={};if(on!==auto)G.on=on;if(n!=='')G.n=Math.max(0,Math.round(+n));if(nt)G.note=nt;if(Object.keys(G).length)t.guard=G;else delete t.guard}
+        if(g('rent')){if(g('rent').checked)delete t.rental;else t.rental=false}t.as=g('as').value;t.ae=t.as?g('ae').value:'';t.prog=clamp(Math.round(+g('prog').value||0),0,100)}
       t.cPlan=g('cp').value;t.cAct=g('ca').value;
       if(!P){const bf=document.querySelector('input[name=bfill]:checked')?.value||'',be=document.querySelector('input[name=bend]:checked')?.value||'';if(bf)t.barFill=bf;else delete t.barFill;if(be)t.barEnd=be;else delete t.barEnd}});
     closeModal();
@@ -2409,6 +2470,9 @@ on('#v-kind','change',e=>{state.view.kind=e.target.value;mode.last=null;renderCh
 const vt=(id,k)=>on(id,'change',e=>{state.view[k]=e.target.checked;saveLocalView();renderChart()});
 vt('#v-crit','showCrit');vt('#v-lp','showPlanLinks');vt('#v-la','showActLinks');vt('#v-ln','lblName');vt('#v-ls','lblStart');vt('#v-le','lblEnd');vt('#v-lact','lblAct');vt('#v-lw','lblWait');vt('#v-pbar','showParBar');
 on('#v-subs','change',e=>{state.view.subRows=e.target.checked;saveLocalView();renderAll(true)});
+on('#v-foot','change',e=>{state.view.showFoot=e.target.checked;saveLocalView();renderAll(true)});
+on('#b-foot','click',()=>{state.view.footFold=!state.view.footFold;saveLocalView();renderFoot()});
+on('#footb','click',e=>{const tr=e.target.closest('[data-go]');if(tr)jumpTo(tr.dataset.go)});
 on('#v-week','change',e=>{state.view.shadeWeek=e.target.checked;saveLocalView();renderAll(true)});
 /* 表示の設定：ボタンで開閉。外側を押すか Esc で閉じる（変更はその場で反映） */
 on('#b-view','click',e=>{e.stopPropagation();$('#vpop').classList.toggle('open')});
