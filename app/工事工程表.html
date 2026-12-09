@@ -359,7 +359,7 @@ table.ut td{border-top:1px solid var(--line2)}
   <div id="split" title="ドラッグで幅を変更"></div>
   <div id="right"><div id="rhead"><svg id="hsvg"></svg></div><div id="rbody"><svg id="csvg"></svg></div><div id="pathbar"></div><div id="relinfo"></div></div>
 </main>
-<div id="foot"><div class="fh"><button class="btn" id="b-foot" title="一番下の欄を畳む／開く">▾</button><b>集計</b><span>交通誘導員の人数と仮設材の賃料期間（行を押すとその工程へ移ります。対象・人数・仮設材の設置／撤去は各工程の詳細設定で指定します。仮設材の組は予定パス（無ければ関連付け）の接続で決まります）</span></div><div class="fb" id="footb"></div></div>
+<div id="foot"><div class="fh"><button class="btn" id="b-foot" title="一番下の欄を畳む／開く">▾</button><b>集計</b><span>交通誘導員の人数と仮設材の賃料期間（行を押すとその工程へ移ります。対象・人数・仮設材の設置／撤去は各工程の詳細設定で指定します。仮設材は工程名の「設置」「撤去」などから自動で拾い、予定パス（無ければ関連付け）の接続で組にします）</span></div><div class="fb" id="footb"></div></div>
 <div id="gate"><div id="gbox"></div></div>
 <div id="tip"></div>
 <div id="toast"></div>
@@ -985,10 +985,19 @@ const FRAME_OLD={prep:'準備期間',clean:'後片付け期間'};
 /* 工程区分は番号（1以上の整数、既定は1）。以前の「02 伐木除根」のような文字は先頭の数字を使う */
 const procNum=v=>{if(typeof v==='number'&&isFinite(v))return Math.max(1,Math.round(v));const m=String(v??'').match(/\d+/);return m?Math.max(1,+m[0]):1};
 const frameTask=(f,id)=>T(id||uid(),FRAME[f],null,{frame:f,durSrc:'fixed',rainRate:0,restricted:false,qty:'',unit:'',work:'',dur:1});
+/* アンカーが1つも無いときは、余裕期間（日数が無ければ準備工）にアンカーを付けておく */
+function autoPin(){
+  if(!state||state.tasks.some(t=>t.pin))return null;
+  const K=state.settings.koji,y=state.tasks.find(t=>t.frame==='yoyu'),p=state.tasks.find(t=>t.frame==='prep');
+  const tg=y&&+K.yoyu>0?y:p;if(!tg)return null;
+  const d=C[tg.id]&&C[tg.id].ps!=null?iso(C[tg.id].ps):tg===y?K.from:'';if(!d)return null;
+  tg.pin=d;return tg;
+}
 function ensureFrame(){
   const got={};for(const f in FRAME){got[f]=state.tasks.find(t=>t.frame===f);if(!got[f]){got[f]=frameTask(f);state.tasks.push(got[f])}Object.assign(got[f],{parent:null,restricted:false,rainRate:0})}
   const rest=state.tasks.filter(t=>!t.frame);
   state.tasks=[got.yoyu,got.prep,...rest,got.clean];
+  autoPin();
 }
 function sample(){
   const Y=(q,d,o)=>Object.assign({durSrc:'yield',qty:q,daily:d},o);
@@ -1723,28 +1732,40 @@ function guardRows(){
   return out;
 }
 const RENT_MAT=['敷鉄板','覆工板','山留材','鋼矢板','H形鋼','仮橋・仮桟橋','仮囲い','足場'];
-const rentOf=t=>t&&!(kids[t.id]||[]).length&&t.rent&&(t.rent.role==='set'||t.rent.role==='rem')?t.rent:null;
-const matOf=t=>{const r=rentOf(t);return (r&&r.mat)||String(t.name||'').replace(/設置|撤去/g,'').replace(/[・･]$/,'').trim()||(byId[t.parent]?byId[t.parent].name:'')};
-/* 予定パスを後ろへたどって、最初に行き当たる撤去（同じ仮設材）を探す。
-   パスでつながらないときは、関連付け（基準の工程 → 日付を決める工程）もパスとみなしてたどる */
+const RENT_SET=/設置|打設|架設/,RENT_REM=/撤去|引抜/;
+/* 仮設材の役割：詳細設定で指定（設置／撤去／対象外）があればそれ、無ければ工程名から（設置・打設・架設＝設置、撤去・引抜＝撤去、両方を含む名前は対象外） */
+function rentRole(t){
+  if(!t||(kids[t.id]||[]).length||t.frame)return null;
+  const r=t.rent&&t.rent.role;if(r==='none')return null;if(r==='set'||r==='rem')return r;
+  const n=String(t.name||''),st=RENT_SET.test(n),rm=RENT_REM.test(n);return st&&!rm?'set':rm&&!st?'rem':null;
+}
+const rentExplicit=t=>!!(t.rent&&(t.rent.role==='set'||t.rent.role==='rem'));
+const matOf=t=>(t.rent&&t.rent.mat)||String(t.name||'').replace(/設置|撤去|打設|引抜|架設/g,'').replace(/[・･]$/,'').trim()||(byId[t.parent]?byId[t.parent].name:'');
+/* 設置の工程から予定パス（たどれなければ関連付け）を後ろへたどり、最初に行き当たる撤去を相手にする。
+   同じ段に撤去が複数あれば、同じ仮設材の名称のもの → 作業の対（設置・架設↔撤去、打設↔引抜）が合うもの → 開始の早いもの の順で選ぶ。
+   期間を決めるのは設置・撤去の作業なので、同じ工事区分で 設置完了日・撤去開始日 が同じものは1行にまとめる */
 function rentalRows(){
-  const out=[],nxP={},nxA={},add=(M,a,b)=>{if(a!==b)(M[a]||(M[a]=[])).push(b)};
+  const nxP={},nxA={},add=(M,a,b)=>{if(a!==b)(M[a]||(M[a]=[])).push(b)};
   for(const l of state.links)if(l.kind==='plan'){add(nxP,l.from,l.to);add(nxA,l.from,l.to)}
   for(const t of state.tasks){if((kids[t.id]||[]).length)continue;
     for(const k of['startRule','endRule']){const r=t[k];if(!r||r.type!=='rel')continue;
       for(const e of r.refs||[]){if(!byId[e.ref])continue;for(const f of exits(e.ref))add(nxA,f,t.id)}}}
-  const sets=FULL.filter(t=>rentOf(t)&&t.rent.role==='set').sort((a,b)=>C[a.id].ps-C[b.id].ps),rems=FULL.filter(t=>rentOf(t)&&t.rent.role==='rem'),used=new Set();
-  const seek=(a,m,nx)=>{let found=null,hops=0;const seen=new Set([a.id]);let fr=[a.id];
-    while(fr.length&&!found&&hops<500){hops++;const nf=[];
-      for(const id of fr)for(const to of nx[id]||[]){if(seen.has(to))continue;seen.add(to);const T2=byId[to];
-        if(T2&&rentOf(T2)&&T2.rent.role==='rem'&&matOf(T2)===m&&!used.has(to)){if(!found||C[to].ps<C[found].ps)found=to}else nf.push(to)}
+  const sets=FULL.filter(t=>rentRole(t)==='set').sort((a,b)=>C[a.id].ps-C[b.id].ps),rems=FULL.filter(t=>rentRole(t)==='rem'),used=new Set();
+  const seek=(a,nx)=>{const m=matOf(a),seen=new Set([a.id]);let fr=[a.id],g=0;
+    while(fr.length&&g++<500){const nf=[],hit=[];
+      for(const id of fr)for(const to of nx[id]||[]){if(seen.has(to))continue;seen.add(to);if(rentRole(byId[to])==='rem')hit.push(to);else nf.push(to)}
+      if(hit.length){const vb=/打設/.test(a.name)?/引抜/:/撤去/,sc=x=>(matOf(byId[x])===m?2:0)+(vb.test(byId[x].name)?1:0),top=Math.max(...hit.map(sc));
+        return hit.filter(x=>sc(x)===top).sort((x,y)=>C[x].ps-C[y].ps)[0]}
       fr=nf}
-    return found};
-  for(const a of sets){const m=matOf(a);let found=seek(a,m,nxP),via='パス';if(!found){found=seek(a,m,nxA);via='関連付け'}
+    return null};
+  const G=new Map(),out=[];
+  for(const a of sets){let b=seek(a,nxP),via='パス';if(!b){b=seek(a,nxA);via='関連付け'}
     const ca=C[a.id];
-    if(found){used.add(found);const b=byId[found],cb=C[found];out.push({a,b,ca,cb,name:m,area:areaOf(a),days:cb.ps-ca.pe-1,via})}
-    else out.push({a,b:null,ca,cb:null,name:m,area:areaOf(a),days:null})}
-  for(const b of rems)if(!used.has(b.id))out.push({a:null,b,ca:null,cb:C[b.id],name:matOf(b),area:areaOf(b),days:null});
+    if(!b){if(rentExplicit(a))out.push({as:[a],bs:[],ca,cb:null,mats:[matOf(a)],area:areaOf(a),days:null});continue}
+    used.add(b);const B=byId[b],cb=C[b],area=areaOf(a),k=area+'|'+ca.pe+'|'+cb.ps;
+    let r=G.get(k);if(!r){r={as:[],bs:[],ca,cb,mats:[],area,days:cb.ps-ca.pe-1,via};G.set(k,r);out.push(r)}
+    if(!r.as.includes(a))r.as.push(a);if(!r.bs.includes(B))r.bs.push(B);const m=matOf(a);if(!r.mats.includes(m))r.mats.push(m);if(via==='関連付け'&&r.via!=='関連付け')r.via=via}
+  for(const b of rems)if(!used.has(b.id)&&rentExplicit(b))out.push({as:[],bs:[b],ca:null,cb:C[b.id],mats:[matOf(b)],area:areaOf(b),days:null});
   return out;
 }
 function renderFoot(){
@@ -1754,7 +1775,8 @@ function renderFoot(){
   let h='';
   h+=`<div><h4>交通誘導警備員</h4>${G.length?`<table><tr><th>工事区分</th><th>工程</th><th>使用期間</th><th>総日数</th><th>1＋雨休率</th><th>1日の人数</th><th>計上員数</th><th>備考</th></tr>${G.map(g=>`<tr data-go="${g.t.id}" title="${esc(WBS[g.t.id]+' '+[...pathOf(g.t),g.t.name].join(' ＞ '))}"><td>${esc(g.area)}</td><td>${esc(g.t.name)}</td><td>${fmt(g.c.ps)} 〜 ${fmt(g.c.pe)}</td><td class="n">${g.dur}日</td><td class="n">${f2(1+g.rate)}</td><td class="n">${g.n!=null?g.n+'人':'<span class="warn">未入力</span>'}</td><td>${f1(g.w)}≒${g.wc}${g.n!=null?`×${g.n}人日＝<b>${g.pd}人日</b>`:'日×（人数）'}</td><td>${esc(g.note)}</td></tr>`).join('')}${G.length>1&&G.every(g=>g.pd!=null)?`<tr class="tot"><td colspan="6">合計</td><td>${G.reduce((a,g)=>a+g.pd,0)}人日</td><td></td></tr>`:''}</table>`:'<small>対象の工程がありません（名称に「交通誘導」「交通管理」などを含む工程か、詳細設定で集計に入れた工程が対象です）</small>'}</div>`;
   const per=(t,c)=>t?`${fmt(c.ps)} 〜 ${fmt(c.pe)}`:'',tn=t=>t?esc(t.name):'';
-  h+=`<div><h4>仮設材（賃料期間）</h4>${Rr.length?`<table><tr><th>工事区分</th><th>仮設材</th><th>設置の工程</th><th>設置</th><th>撤去の工程</th><th>撤去</th><th>賃料期間（設置完了〜撤去開始）</th><th>日数</th></tr>${Rr.map(r=>`<tr data-go="${(r.a||r.b).id}"><td>${esc(r.area)}</td><td>${esc(r.name)}</td><td>${tn(r.a)}</td><td>${per(r.a,r.ca)}</td><td>${r.b?tn(r.b)+(r.via==='関連付け'?' <small title="予定パスは引かれていませんが、関連付けでつながっています">（関連付け）</small>':''):'<span class="warn">パス・関連付けでつながる撤去がありません</span>'}</td><td>${per(r.b,r.cb)}</td><td>${r.a&&r.b?`${fmt(r.ca.pe)} 〜 ${fmt(r.cb.ps)}`:!r.a?'<span class="warn">パス・関連付けでつながる設置がありません</span>':''}</td><td class="n">${r.days==null?'':r.days>=0?`<b>${r.days}日</b>`:`<span class="warn">${r.days}日（撤去が設置より前）</span>`}</td></tr>`).join('')}</table>`:'<small>対象の工程がありません（各工程の詳細設定で「仮設材の設置」「仮設材の撤去」を指定し、設置から撤去まで予定パスでつなぐと1組になります）</small>'}</div>`;
+  const tns=ts=>ts.map(t=>esc(t.name)).join('・');
+  h+=`<div><h4>仮設材（賃料期間）</h4>${Rr.length?`<table><tr><th>工事区分</th><th>仮設材</th><th>設置の工程</th><th>設置</th><th>撤去の工程</th><th>撤去</th><th>賃料期間（設置完了〜撤去開始）</th><th>日数</th></tr>${Rr.map(r=>`<tr data-go="${(r.as[0]||r.bs[0]).id}"><td>${esc(r.area)}</td><td>${esc(r.mats.join('・'))}</td><td>${tns(r.as)}</td><td>${r.ca&&r.as.length?per(r.as[0],r.ca):''}</td><td>${r.bs.length?tns(r.bs)+(r.via==='関連付け'?' <small title="予定パスは引かれていませんが、関連付けでつながっています">（関連付け）</small>':''):'<span class="warn">パス・関連付けでつながる撤去がありません</span>'}</td><td>${r.cb&&r.bs.length?per(r.bs[0],r.cb):''}</td><td>${r.as.length&&r.bs.length?`${fmt(r.ca.pe)} 〜 ${fmt(r.cb.ps)}`:!r.as.length?'<span class="warn">パス・関連付けでつながる設置がありません</span>':''}</td><td class="n">${r.days==null?'':r.days>=0?`<b>${r.days}日</b>`:`<span class="warn">${r.days}日（撤去が設置より前）</span>`}</td></tr>`).join('')}</table>`:'<small>対象の組がありません（名称に「設置」「打設」「架設」を含む工程から、予定パスまたは関連付けで「撤去」「引抜」を含む工程につながると1組になります）</small>'}</div>`;
   $('#footb').innerHTML=h;
 }
 {let h=null;
@@ -2234,7 +2256,7 @@ csvg.addEventListener('pointerdown',e=>{
   if(mode.path){const lkEl=e.target.closest('[data-link]');if(lkEl){openLink(lkEl.dataset.link);return}
     const h=hit(p,e.target);if(h)pathClick(h.t);return}
   const h=hit(p,e.target);if(!h){select(null);return}
-  relPop=h.t.id;
+  relPop=h.type?h.t.id:null;             /* 行の空いた所を押したときは出さない（バーを押したときだけ） */
   if(sel!==h.t.id)select(h.t.id);else showRel();
   if(h.half==='act'&&h.c.parent)return;
   if(!owns(h.t.id)){if(h.type)drag={deny:true,x0:p.x};return}
@@ -2389,7 +2411,7 @@ ${t.frame?`<p class="hint" style="color:#b45309">${esc(FRAME[t.frame])}は日数
 <p class="hint" id="d-calc">${esc(durText(t,c))}</p>
 <div class="rr"><label><input type="checkbox" id="d-rst"${t.restricted!==false?' checked':''}> 作業不能期間（${esc(S.periods.map(p=>p.name).join('、')||'未設定')}）には施工しない</label></div>
 <p class="hint">暦日数＝切り上げ（（施工日数＋施工日数×雨休率）÷班数）。施工日数は端数のまま使います（切り上げた施工日数は下位工程への配分に使います）。下位工程の施工日数の合計が親と同じときは、親の暦日数を下位工程に配分します。土日祝は雨休率に含まれるため、カレンダーでは数えません。準備工・後片付け工など雨休を見込まないものは雨休率を 0 にします。</p>
-${!P&&!t.frame?`<h3>一番下の集計</h3><div class="g2"><label><input type="checkbox" id="d-gon"${isGuard(t)?' checked':''}> 交通誘導員として集計する</label><label>1日の人数<input type="number" id="d-gn" min="0" step="1" value="${esc(t.guard&&t.guard.n!=null?t.guard.n:'')}"></label><label>備考（昼間・夜間など）<input id="d-gnote" value="${esc((t.guard&&t.guard.note)||'')}" placeholder="昼間"></label><label>仮設材<select id="d-rrole"><option value="">対象外</option><option value="set"${t.rent&&t.rent.role==='set'?' selected':''}>仮設材の設置</option><option value="rem"${t.rent&&t.rent.role==='rem'?' selected':''}>仮設材の撤去</option></select></label><label>仮設材の名称（設置と撤去で同じ名称に）<input id="d-rmat" list="dl-rmat" value="${esc((t.rent&&t.rent.mat)||'')}" placeholder="${esc(String(t.name||'').replace(/設置|撤去/g,'').trim()||'敷鉄板')}"><datalist id="dl-rmat">${RENT_MAT.map(m=>`<option value="${m}">`).join('')}</datalist></label></div><p class="hint">交通誘導員の計上員数＝切り上げ（暦日数÷（1＋雨休率））×1日の人数。名称に「交通誘導」「交通管理」などを含む工程は最初から集計に入っています。<br>仮設材（敷鉄板・山留材・鋼矢板など）は、ここで設置・撤去を指定した工程だけが賃料期間の対象です。設置の工程から予定パスを後ろへたどり、最初に行き当たる同じ名称の撤去を組にします。パスが無くても関連付けでつながっていれば組にします（名称が空なら工程名から「設置」「撤去」を除いたもの）。</p>`:''}
+${!P&&!t.frame?`<h3>一番下の集計</h3><div class="g2"><label><input type="checkbox" id="d-gon"${isGuard(t)?' checked':''}> 交通誘導員として集計する</label><label>1日の人数<input type="number" id="d-gn" min="0" step="1" value="${esc(t.guard&&t.guard.n!=null?t.guard.n:'')}"></label><label>備考（昼間・夜間など）<input id="d-gnote" value="${esc((t.guard&&t.guard.note)||'')}" placeholder="昼間"></label><label>仮設材（賃料期間）<select id="d-rrole"><option value="">自動（工程名から：今は${({set:'設置',rem:'撤去'})[rentRole(Object.assign({},t,{rent:null}))]||'対象外'}）</option><option value="set"${t.rent&&t.rent.role==='set'?' selected':''}>仮設材の設置</option><option value="rem"${t.rent&&t.rent.role==='rem'?' selected':''}>仮設材の撤去</option><option value="none"${t.rent&&t.rent.role==='none'?' selected':''}>対象外</option></select></label><label>仮設材の名称（設置と撤去で同じ名称に）<input id="d-rmat" list="dl-rmat" value="${esc((t.rent&&t.rent.mat)||'')}" placeholder="${esc(String(t.name||'').replace(/設置|撤去/g,'').trim()||'敷鉄板')}"><datalist id="dl-rmat">${RENT_MAT.map(m=>`<option value="${m}">`).join('')}</datalist></label></div><p class="hint">交通誘導員の計上員数＝切り上げ（暦日数÷（1＋雨休率））×1日の人数。名称に「交通誘導」「交通管理」などを含む工程は最初から集計に入っています。<br>仮設材（敷鉄板・山留材・鋼矢板など）は、名称に「設置」「打設」「架設」を含む工程を設置、「撤去」「引抜」を含む工程を撤去として、すべて賃料期間の対象にします。不要なものは「対象外」にしてください。設置の工程から予定パス（無ければ関連付け）を後ろへたどり、最初に行き当たる撤去を組にします。同じ工事区分で設置完了日・撤去開始日が同じものは1行にまとめます。</p>`:''}
 ${bk.length?`<h3>歩掛（${bk.length}件）${PB?`<small>　「${esc(PB.name)}」の歩掛。日数に使う歩掛は下位工程ごとに選べます（日当り施工量・数量比の変更は「${esc(PB.name)}」とほかの下位工程にも反映）</small>`:''}</h3><div id="d-buk">${bukRows(t,bk,null)}</div><p class="hint" id="d-mst"></p>`:''}
 ${ruleUI('s','開始日の決め方',c.ps,'日付と関連タスクの両方にチェックすると、「前工程が終わった翌日」と「決められた日付」のうち遅い方（最も遅い日）から開始します。「完了日から +1日」で翌日（作業不能期間の対象なら期間明けの日）です。')}
 ${ruleUI('e','完了日の決め方',c.pe,'完了日で拘束するときに使います。')}
@@ -2463,7 +2485,7 @@ ${lks.length?`<ul class="lst">${lks.map(l=>`<li><span>${l.kind==='plan'?'予定'
     mutate(()=>{t.name=g('name').value;t.spec=g('spec').value;t.qty=g('qty').value===''?'':+g('qty').value;t.unit=g('unit').value;if(isAdmin())t.who=g('who').value;setProc(t,g('proc').value);t.note=g('note').value;
       if(!P){t.anchor=anc;t.startRule=sR;if(pin)t.pin=pinD||iso(c.ps);else delete t.pin;t.endRule=eR;t.deadline=dR;t.durSrc=dsrc();if(PB){t.bukUse=bk.map(b=>!!b.use);t.buk=[];PB.buk=bk.map((b,i)=>Object.assign({},b,{use:!!((PB.buk||[])[i]||{}).use}))}else t.buk=bk;t.daily=g('daily').value===''?'':+g('daily').value;if(+g('work').value>0)t.work=Math.round(+g('work').value*100)/100;t.parties=Math.max(1,Math.round(+g('pt').value||1));t.rainRate=g('rate').value===''?'':+g('rate').value;if(anc!=='both'&&t.durSrc==='fixed')t.dur=Math.max(1,Math.round(+g('dur').value||1));t.restricted=g('rst').checked;
         if(g('gon')){const on=g('gon').checked,auto=GUARD_RE.test(t.name||''),n=g('gn').value,nt=g('gnote').value.trim();const G={};if(on!==auto)G.on=on;if(n!=='')G.n=Math.max(0,Math.round(+n));if(nt)G.note=nt;if(Object.keys(G).length)t.guard=G;else delete t.guard}
-        if(g('rrole')){const r=g('rrole').value,m=g('rmat').value.trim();if(r)t.rent=Object.assign({role:r},m?{mat:m}:{});else delete t.rent;delete t.rental}t.as=g('as').value;t.ae=t.as?g('ae').value:'';t.prog=clamp(Math.round(+g('prog').value||0),0,100)}
+        if(g('rrole')){const r=g('rrole').value,m=g('rmat').value.trim();if(r||m)t.rent=Object.assign(r?{role:r}:{},m?{mat:m}:{});else delete t.rent;delete t.rental}t.as=g('as').value;t.ae=t.as?g('ae').value:'';t.prog=clamp(Math.round(+g('prog').value||0),0,100)}
       t.cPlan=g('cp').value;t.cAct=g('ca').value;
       if(!P){const bf=document.querySelector('input[name=bfill]:checked')?.value||'',be=document.querySelector('input[name=bend]:checked')?.value||'';if(bf)t.barFill=bf;else delete t.barFill;if(be)t.barEnd=be;else delete t.barEnd}});
     closeModal();
@@ -3362,7 +3384,8 @@ async function openProject(file){
   if(PROJ&&state&&!PROJ.local)HIST.set(histKey(PROJ.file),dirty?null:{u:undoS,r:redoS});
   const H=HIST.get(histKey(file));
   PROJ={file,baseText:r.text,mod:r.mod};state=null;loadData(obj);fixParentLinks();
-  dirty=false;undoS=H?H.u:[];redoS=H?H.r:[];sel=null;mode.path=mode.rel=false;mode.last=null;R=null;
+  dirty=false;undoS=H?H.u:[];redoS=H?H.r:[];sel=null;
+  {recompute();const ap=autoPin();if(ap){recompute();if(ME)dirty=true;setTimeout(()=>toast(`「${ap.name}」にアンカーを付けました（保存すると残ります）`),2800)}}mode.path=mode.rel=false;mode.last=null;R=null;
   DW=state.view.dw||22;$('#left').style.width=Math.min(state.view.leftW||640,window.innerWidth*.6)+'px';
   ungate();renderAll();requestAnimationFrame(goStart);startPoll();
   if(!ME)toast('閲覧のみで開きました（15秒ごとに最新を表示します）');
