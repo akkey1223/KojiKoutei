@@ -296,7 +296,7 @@ table.ut td{border-top:1px solid var(--line2)}
         <div class="vs"><b>左の表</b><select class="btn" id="v-show" title="左の表に出す項目（バーの表示は変わりません）"><option value="both">予定・実施</option><option value="plan">予定</option><option value="act">実施</option></select></div>
         <div class="vs"><b>階層の表示</b>
           <label class="chk"><input type="checkbox" id="v-pbar"> 親の行のまとめのバー（工事区分〜細別など、下の工程をまとめた黒いバー）</label>
-          <label class="chk"><input type="checkbox" id="v-subs"> 畳んだ行に子が2本以上あるとき、子ごとの行を並べる（番号つき）</label></div>
+          <label class="chk"><input type="checkbox" id="v-subs"> 畳んだ行の下に、子（細別など）の行を番号つきで並べる（外すと1行にまとめ、縦をコンパクトに）</label></div>
         <div class="vs"><b>パス</b>
           <label class="chk"><input type="checkbox" id="v-crit"> クリティカルパス</label>
           <label class="chk"><input type="checkbox" id="v-lp"> 予定パス</label>
@@ -955,7 +955,7 @@ function sample(){
     settings:{sat:true,sun:true,nat:true,periods:[{name:'河川の出水期',from:'2026-06-01',to:'2026-10-31',yearly:true,y0:2026,y1:9999}],
       koji:Object.assign({},KOJI0,{place:'○○県○○市地先',from:'2027-01-12',to:'2027-12-24',rainRate:0.9,jigyo:'河川改修',kubun:'築堤･護岸',kyokuCode:'86',kyokuName:'近畿地方整備局',taishoName:'河川工事',A:11.02,b:0.173,yoyu:30,prep:40,clean:20}),
       colors:{plan:'#00ffff',act:'#ef7d1a',parent:'#3a4452',linkPlan:'#ff0000',linkAct:'#ff0000',crit:'#e11d48'}},
-    view:{show:'both',showCrit:true,sort:'input',showPlanLinks:true,showActLinks:true,lblName:true,lblStart:true,lblEnd:true,lblAct:true,lblWait:true,showParBar:true,showSubs:true,dw:14,leftW:640,kind:'plan',shadeWeek:false},
+    view:{show:'both',showCrit:true,sort:'input',showPlanLinks:true,showActLinks:true,lblName:true,lblStart:true,lblEnd:true,lblAct:true,lblWait:true,showParBar:true,showSubs:true,subRows:false,dw:14,leftW:640,kind:'plan',shadeWeek:false},
     tasks:[
       frameTask('yoyu','fyoyu'),
       frameTask('prep','fprep'),
@@ -1253,7 +1253,9 @@ function buildRows(){
   let y=0;SUBI={};const pos=new Map(FULL.map((t,i)=>[t.id,i]));
   for(const r of out){const t=r.t;r.subs=null;
     if(t.collapsed&&state.view.showSubs!==false&&(kids[t.id]||[]).length){const ls=leafIds(t.id);if(ls.length>=2){r.subs=ls.map(id=>byId[id]).sort((a,b)=>pos.get(a.id)-pos.get(b.id));r.subs.forEach((x,j)=>SUBI[x.id]={j,col:SUBC[j%SUBC.length],row:t.id,peers:r.subs.map(y=>y.id)})}}
-    r.top=y;r.h=r.subs?MH+r.subs.length*RH:RH;r.lane=r.subs?y+MH+(r.subs.length-1)*RH/2:y;y+=r.h}
+    /* 既定は1行にまとめる（子の行は並べず、子のバーだけを番号つきで同じ行に描く）。表示の設定で子ごとの行を並べることもできる */
+    r.compact=!!r.subs&&!state.view.subRows;
+    r.top=y;r.h=r.subs&&!r.compact?MH+r.subs.length*RH:RH;r.lane=r.subs&&!r.compact?y+MH+(r.subs.length-1)*RH/2:y;y+=r.h}
   TOTH=y;return out;
 }
 /* 工程区分順：工程区分ごとに見出し（区分の中のタスクをまとめたバー）を置き、区分の中は設計書（入力）の並び。
@@ -1312,7 +1314,7 @@ function renderLeft(){
   if(Q.ids.length)markHits();
 }
 function rowHTML(r){
-  if(r.subs)return mrowHTML(r);
+  if(r.subs&&!r.compact)return mrowHTML(r);
   if(r.grp){const t=r.t,c=C[t.id],v={grip:'<div class="c"></div>',wbs:'<div class="c"></div>',name:`<div class="c name"><button class="tg" data-tg title="折りたたみ">${t.collapsed?'▸':'▾'}</button><b>${esc(t.name)}</b>　<small>${r.n}件</small></div>`,
       dur:`<div class="c ro num">${c.dur}</div>`,ps:`<div class="c ro">${fmt(c.ps)}</div>`,pe:`<div class="c ro">${fmt(c.pe)}</div>`,as:`<div class="c ro">${fmt(c.as)}</div>`,ae:`<div class="c ro">${c.ae!=null?fmt(c.ae):''}</div>`,prog:`<div class="c ro num">${Math.round(c.prog)}%</div>`};
     return `<div class="row par grp${t.id===sel?' sel':''}" data-id="${t.id}" title="工程区分「${esc(t.name)}」のタスクをまとめた行">${COLV.map(col=>v[col.k]||'<div class="c"></div>').join('')}</div>`}
@@ -1556,7 +1558,7 @@ function updateUI(){
   const wb=$('#whob');wb.textContent=ME?`${ME.name}（${ROLE[ME.role]}）`:'閲覧のみ';wb.className='whob'+(isAdmin()?' adm-b':'');
   $('#b-me').textContent=FS.moved?'新しい場所へ':ME?'ログアウト':'ログイン';$('#b-me').title=ME?'ログアウトして閲覧のみに戻ります':'ログインして担当分を編集します';
   $('#v-sort').value=V.sort;$('#v-show').value=V.show||'both';$('#v-kind').value=V.kind;
-  $('#v-crit').checked=V.showCrit!==false;$('#v-lw').checked=V.lblWait;$('#v-lp').checked=V.showPlanLinks;$('#v-la').checked=V.showActLinks;$('#v-ln').checked=V.lblName;$('#v-ls').checked=V.lblStart;$('#v-le').checked=V.lblEnd;$('#v-lact').checked=V.lblAct;$('#v-pbar').checked=V.showParBar!==false;$('#v-subs').checked=V.showSubs!==false;$('#v-week').checked=!!V.shadeWeek;
+  $('#v-crit').checked=V.showCrit!==false;$('#v-lw').checked=V.lblWait;$('#v-lp').checked=V.showPlanLinks;$('#v-la').checked=V.showActLinks;$('#v-ln').checked=V.lblName;$('#v-ls').checked=V.lblStart;$('#v-le').checked=V.lblEnd;$('#v-lact').checked=V.lblAct;$('#v-pbar').checked=V.showParBar!==false;$('#v-subs').checked=!!V.subRows;$('#v-week').checked=!!V.shadeWeek;
   const maxD=maxDepth(),cur=curLevel();
   $('#olv').innerHTML=Array.from({length:Math.max(1,maxD)},(_,i)=>`<button class="btn olv${cur===i+1?' cur':''}" data-lv="${i+1}" title="${i+1}の階層で畳み、その1つ下（階層${i+2}）まで表示">${i+1}</button>`).join('');
   $('#zoom').value=DW;$('#b-undo').disabled=!undoS.length;$('#b-redo').disabled=!redoS.length;
@@ -1621,7 +1623,7 @@ function qGo(j){
   let r=ROWS.find(x=>x.t.id===id)||ROWS.find(x=>x.subs&&x.subs.some(y=>y.id===id));
   if(!r){const ls=leafIds(id);r=ROWS.find(x=>ls.includes(x.t.id))}
   select(id);
-  if(r){const y=r.subs?r.top+MH+r.subs.findIndex(y=>y.id===id)*RH:r.top;if(y<rbody.scrollTop+20||y>rbody.scrollTop+rbody.clientHeight-60)rbody.scrollTop=Math.max(0,y-rbody.clientHeight/3)}
+  if(r){const y=r.subs&&!r.compact?r.top+MH+r.subs.findIndex(y=>y.id===id)*RH:r.top;if(y<rbody.scrollTop+20||y>rbody.scrollTop+rbody.clientHeight-60)rbody.scrollTop=Math.max(0,y-rbody.clientHeight/3)}
   const c=C[id];if(c&&c.ps!=null&&isFinite(c.ps)){const x=X(c.ps);if(x<rbody.scrollLeft||x>rbody.scrollLeft+rbody.clientWidth-40)rbody.scrollLeft=Math.max(0,x-DW*7)}
   qList();
 }
@@ -2917,7 +2919,7 @@ on('#v-show','change',e=>{state.view.show=e.target.value;saveLocalView();renderA
 on('#v-kind','change',e=>{state.view.kind=e.target.value;mode.last=null;renderChart()});
 const vt=(id,k)=>on(id,'change',e=>{state.view[k]=e.target.checked;saveLocalView();renderChart()});
 vt('#v-crit','showCrit');vt('#v-lp','showPlanLinks');vt('#v-la','showActLinks');vt('#v-ln','lblName');vt('#v-ls','lblStart');vt('#v-le','lblEnd');vt('#v-lact','lblAct');vt('#v-lw','lblWait');vt('#v-pbar','showParBar');
-on('#v-subs','change',e=>{state.view.showSubs=e.target.checked;saveLocalView();renderAll(true)});
+on('#v-subs','change',e=>{state.view.subRows=e.target.checked;saveLocalView();renderAll(true)});
 on('#v-week','change',e=>{state.view.shadeWeek=e.target.checked;saveLocalView();renderAll(true)});
 /* 表示の設定：ボタンで開閉。外側を押すか Esc で閉じる（変更はその場で反映） */
 on('#b-view','click',e=>{e.stopPropagation();$('#vpop').classList.toggle('open')});
