@@ -1120,7 +1120,15 @@ function planDirections(){
   while(st.length){const h=st.pop();for(const r of byH[h]||[]){if(!isLeaf(r.ref)||A.has(r.ref)||up.has(r.ref))continue;up.add(r.ref);st.push(r.ref)}}
   for(const r of rels)if((A.has(r.h)||up.has(r.h))&&up.has(r.ref)){REV.add(r.k);(REVIN[r.ref]=REVIN[r.ref]||[]).push(r)}
 }
-function recompute(){offCache.clear();normalize();index();planDirections();C={};for(const t of state.tasks)comp(t,new Set());CRIT=null;
+/* 上位工程の暦日数の直接入力（sumDur）：その上位工程を畳んでいるときだけ、上位工程を1つの工程として扱う。
+   ・上位工程の期間＝下の工程の最も早い開始日から sumDur 日（暦日）
+   ・外の工程が中の工程を基準にしているときは、上位工程の開始日・完了日を基準にする（中どうしはこれまでどおり）
+   ・開いているときは下の工程が優先（sumDur は使わない）。いちばん外側の上位工程が優先 */
+let BLK={};
+function buildBlk(){BLK={};const ps=state.tasks.filter(t=>(kids[t.id]||[]).length&&t.collapsed&&+t.sumDur>0).sort((a,b)=>depthOf(a)-depthOf(b));
+  for(const P of ps)for(const l of leafIds(P.id))if(!BLK[l])BLK[l]=P.id}
+const blkRef=(ref,hid)=>{const P=BLK[ref];return P&&BLK[hid]!==P&&P!==hid?P:ref};
+function recompute(){offCache.clear();normalize();index();buildBlk();planDirections();C={};for(const t of state.tasks)comp(t,new Set());CRIT=null;
   /* 期限：日程は動かさず、予定完了日が期限を過ぎた日数（休日考慮時は稼働日）を求める */
   for(const t of state.tasks){const c=C[t.id];if(!c||c.parent||!t.deadline)continue;const dl=curOf(t.deadline,c.cal);if(dl==null)continue;c.dl=dl;
     let k=0;if(c.pe>dl){if(c.cal){for(let n=dl+1;n<=c.pe;n++)if(!off(n))k++;k=Math.max(1,k)}else k=c.pe-dl}c.over=k}}
@@ -1128,7 +1136,9 @@ function resolve(rule,cal,vis,hid,key){
   if(!rule)return null;
   if(rule.type!=='rel')return parse(rule.date);
   let out=null,n=0;const add=d=>{n++;out=out==null?d:(rule.mode==='min'?Math.min(out,d):Math.max(out,d))};
-  for(const e of rule.refs||[]){const ref=byId[e.ref];if(!ref)continue;if(hid&&REV.has(relKey(hid,key,e.ref)))continue;const x=comp(ref,vis);if(!x)return null;add(addW(e.base==='start'?x.ps:x.pe,+e.offset||0,cal))}
+  for(const e of rule.refs||[]){const ref=byId[e.ref];if(!ref)continue;if(hid&&REV.has(relKey(hid,key,e.ref)))continue;let x=comp(ref,vis);if(!x)return null;
+    const bp=blkRef(e.ref,hid);if(bp!==e.ref){const px=comp(byId[bp],vis);if(px)x=px}
+    add(addW(e.base==='start'?x.ps:x.pe,+e.offset||0,cal))}
   const fd=parse(rule.date);if(fd!=null)add(fd);
   return n?out:null;
 }
@@ -1156,6 +1166,7 @@ function comp(t,vis){
     if(!isFinite(ps)){ps=pe=todayN}
     const segs=mergeSegs(ch.map(c=>C[c.id]).filter(Boolean).flatMap(x=>x.segs),cal),asegs=mergeSegs(ch.map(c=>C[c.id]).filter(Boolean).flatMap(x=>x.asegs),cal);
     r={parent:true,segs,asegs,ps,pe,dur:span(ps,pe,cal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal,err:''};
+    if(t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){const d=Math.max(1,Math.round(+t.sumDur));r.block={pe0:r.pe,dur0:r.dur};r.pe=r.ps+d-1;r.dur=d;r.segs=[[r.ps,r.pe]]}
   }else{
     const D=calcDur(t),dur=D.dur;let ps,pe,err='',back=null;
     if(t.pin&&parse(t.pin)!=null){ps=snapF(parse(t.pin),cal);pe=endFrom(ps,dur,cal)}
@@ -1233,7 +1244,7 @@ function critPath(){
     if(!key){stack.push([id,side==='end'?'start':'end']);continue}
     const r=t[key];if(!r||r.type!=='rel')continue;
     const d=curOf(r,c.cal,id,key);if(d==null)continue;
-    for(const e of r.refs||[]){const x=C[e.ref];if(!x)continue;if(REV.has(relKey(id,key,e.ref)))continue;const v=addW(e.base==='start'?x.ps:x.pe,+e.offset||0,c.cal);
+    for(const e of r.refs||[]){const x=C[blkRef(e.ref,id)];if(!x)continue;if(REV.has(relKey(id,key,e.ref)))continue;const v=addW(e.base==='start'?x.ps:x.pe,+e.offset||0,c.cal);
       if(v===d)go(e.ref,e.base,{fromSide:e.base,to:id,toSide:side,offset:+e.offset||0})}
   }
   return CRIT=out;
@@ -1242,7 +1253,7 @@ const usedKeys=t=>t.anchor==='end'?['endRule']:t.anchor==='both'?['startRule','e
 function deps(t){const ch=kids[t.id]||[];if(ch.length)return ch.map(c=>c.id);return usedKeys(t).flatMap(k=>{const r=t[k];return r&&r.type==='rel'?(r.refs||[]).map(e=>e.ref):[]})}
 function dependsOn(a,b,seen=new Set()){if(a===b)return true;if(seen.has(a))return false;seen.add(a);const t=byId[a];return!!t&&deps(t).some(x=>dependsOn(x,b,seen))}
 function curOf(r,cal,hid,key){if(!r)return null;if(r.type!=='rel')return parse(r.date);let out=null;const add=d=>{out=out==null?d:(r.mode==='min'?Math.min(out,d):Math.max(out,d))};
-  for(const e of r.refs||[]){const x=C[e.ref];if(!x)continue;if(hid&&REV.has(relKey(hid,key,e.ref)))continue;add(addW(e.base==='start'?x.ps:x.pe,+e.offset||0,cal))}const fd=parse(r.date);if(fd!=null)add(fd);return out}
+  for(const e of r.refs||[]){const x=C[hid?blkRef(e.ref,hid):e.ref];if(!x)continue;if(hid&&REV.has(relKey(hid,key,e.ref)))continue;add(addW(e.base==='start'?x.ps:x.pe,+e.offset||0,cal))}const fd=parse(r.date);if(fd!=null)add(fd);return out}
 function setRule(t,key,date,cal){const r=t[key];if(r&&r.type==='rel'){const cur=curOf(r,cal);if(cur!=null){const dk=diffW(cur,date,cal);for(const e of r.refs)e.offset=(+e.offset||0)+dk;if(r.date)r.date=iso(addW(parse(r.date),dk,cal));return}}t[key]={type:'fixed',date:iso(date)}}
 function applyPlan(t,ns,ne){
   const cal=calOf(t);if(ne<ns)ne=ns;const d=span(ns,ne,cal);
@@ -1393,7 +1404,7 @@ function cellsHTML(t,wbs,depth,si){
 ${P||t.frame?ro(''):t.durSrc==='buk'?`<div class="c auto" title="${esc('歩掛ごとの日当り施工量から計算（詳細設定の「歩掛」で変更）\n'+durText(t,c))}"><input type="number" value="${c.work>0&&+t.qty>0?f2(+t.qty/c.work):''}" readonly></div>`:`<div class="c${t.durSrc==='yield'?'':' auto'}"><input type="number" min="0" step="any" data-k="daily" value="${esc(t.daily)}"${RD} title="日当り施工量（数量÷日当り施工量で施工日数を計算）"></div>`}
 ${P||t.frame?ro(''):`<div class="c"><input type="number" min="1" data-k="parties" value="${esc(t.parties)}"${RD}></div>`}
 ${t.frame?ro(''):P?(()=>{const L=leafIds(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0),B=subP(t)?baseWork(t):null,bad=B!=null&&Math.abs(w-B)>1e-9;return`<div class="c ro num sum${bad?' bad':''}" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日${B!=null?`\n「${t.name}」の施工日数（分ける前の数量から・端数切上げ）${B}日${bad?`\n差 ${f2(w-B)}日：下位工程の日数を調整してください`:'（一致）'}`:''}\n暦日数の欄は全体の期間（開始〜完了）`)}">${f2(w)}${B!=null?`/${B}`:''}</div>`})():`<div class="c${t.durSrc==='work'?' man':' auto'}" title="${esc((t.durSrc==='work'?'施工日数を直接入力しています（自動計算より優先）。'+(t.workMan&&t.workAuto?'空にすると自動計算に戻ります。':'')+'\n':'自動計算。数字を入れると直接入力になり、こちらが優先されます。\n')+durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}></div>`}
-${P?ro(c.dur,'num'):`<div class="c${t.frame||t.durSrc==='fixed'||t.anchor==='both'?'':' auto'}" title="${esc(durText(t,c)+(c.offd>0?'\n'+offNote(c):''))}"><input type="number" min="1" data-k="dur" value="${c.dur}"${RD}></div>`}
+${P?(t.collapsed?`<div class="c${+t.sumDur>0?' man':' auto'}" title="${esc(+t.sumDur>0?`暦日数を直接入力しています（畳んでいる間はこの日数で1つの工程として扱い、後ろの工程もこれに合わせます）。空にすると下の工程から計算します。\n下の工程から計算した暦日数 ${c.block?c.block.dur0:c.dur}日`:'下の工程から計算した暦日数。数字を入れると、畳んでいる間はこの日数で1つの工程として扱います（開くと下の工程が優先）')}"><input type="number" min="1" data-k="sumdur" value="${c.dur}"${RD}></div>`:+t.sumDur>0?`<div class="c ro num" title="${esc(`下の工程を表示しているので、下の工程から計算した暦日数です（直接入力の ${t.sumDur}日 は畳んだときに使います）`)}">${c.dur}<small style="color:#b45309"> (${t.sumDur})</small></div>`:ro(c.dur,'num')):`<div class="c${t.frame||t.durSrc==='fixed'||t.anchor==='both'?'':' auto'}" title="${esc(durText(t,c)+(c.offd>0?'\n'+offNote(c):''))}"><input type="number" min="1" data-k="dur" value="${c.dur}"${RD}></div>`}
 ${P?ro(fmt(c.ps)):`<div class="c${c.pin?' pin':c.back?' rev':sRel?' rel':''}" title="${esc(sTip)}">${di('ps',c.ps)}</div>`}
 ${P?ro(fmt(c.pe)):`<div class="c${c.back?' rev':eRel?' rel':''}${c.over?' over':''}" title="${esc(eTip+(c.dl!=null?'\n'+ruleText(t,'deadline')+(c.over?`\n→ ${c.over}日超過`:'\n→ 期限内'):''))}">${di('pe',c.pe)}</div>`}
 ${P?ro(fmt(c.as)):`<div class="c">${di('as',parse(t.as))}</div>`}
@@ -1520,7 +1531,7 @@ function renderChart(){
       /* 畳んだ行は、下の工程の期間を重ねてつないだ1本のバーにする（重なり・隣り合う区間は1本に、間が空く所だけ分かれる） */
       const ls=leafIds(t.id).filter(l=>C[l]&&C[l].ps!=null&&!byId[l].hideBar);if(!ls.length)return;const cp=t.cPlan||(byId[ls[0]]||{}).cPlan||S.colors.plan,ca=t.cAct||S.colors.act,tip=tipOf(t,c);
       const un=get=>{const iv=ls.map(get).filter(Boolean).sort((a,b)=>a[0]-b[0]),u=[];for(const v of iv){const w=u[u.length-1];if(w&&v[0]<=w[1]+1)w[1]=Math.max(w[1],v[1]);else u.push(v.slice())}return u};
-      const UP=un(l=>[C[l].ps,C[l].pe]),UA=un(l=>C[l].as!=null?[C[l].as,C[l].aeDraw]:null),crit=V.showCrit!==false&&ls.some(l=>CP.bars.has(l));
+      const UP=c.block?[[c.ps,c.pe]]:un(l=>[C[l].ps,C[l].pe]),UA=un(l=>C[l].as!=null?[C[l].as,C[l].aeDraw]:null),crit=V.showCrit!==false&&ls.some(l=>CP.bars.has(l));
       fg+=`<g data-part="plan" data-lid="${t.id}"><title>${tip}</title>${UP.map(([a,b])=>`<rect class="pb" x="${X(a)}" y="${top+3}" width="${X(b+1)-X(a)}" height="${HALF-5}" rx="3" fill="${cp}" stroke="${edgeC(cp)}" stroke-width="1"/>`).join('')}</g>`;
       if(UA.length)fg+=`<g data-part="act" data-lid="${t.id}"><title>${tip}</title>${UA.map(([a,b])=>`<rect x="${X(a)}" y="${top+HALF+2}" width="${X(b+1)-X(a)}" height="${HALF-5}" rx="3" fill="${ca}" fill-opacity=".8"/>`).join('')}</g>`;
       if(crit)for(const[a,b]of UP)fg+=`<rect x="${X(a)-1.5}" y="${top+1.5}" width="${X(b+1)-X(a)+3}" height="${HALF-2}" rx="4" class="crb" stroke="${S.colors.crit}"><title>クリティカルパスを含む</title></rect>`;
@@ -1549,7 +1560,7 @@ function renderChart(){
     if(L.kind==='plan'?!V.showPlanLinks:!V.showActLinks)continue;
     const ia=rowOf(L.from),ib=rowOf(L.to);if(ia==null||ib==null)continue;
     if(ia===ib||hid(L.from)||hid(L.to))continue;   /* 畳んで1本にまとめたバーの中どうしのパスは描かない */
-    const a=C[L.from],b=C[L.to];if(!a||!b)continue;let ea,sb,ya,yb;
+    const a=C[blkRef(L.from,L.to)],b=C[blkRef(L.to,L.from)];if(!a||!b)continue;let ea,sb,ya,yb;
     const LH=L.kind==='plan'?linkHow(L):{how:'es'},how=LH.how;
     if(L.kind==='plan'){ea=how[0]==='s'?a.ps-1:a.pe;sb=how[1]==='e'?b.pe+1:b.ps;ya=LN(ia)+9.5;yb=LN(ib)+9.5}
     else{if(a.as==null||b.as==null)continue;ea=a.aeDraw;sb=b.as;ya=LN(ia)+HALF+8.5;yb=LN(ib)+HALF+8.5}
@@ -1723,18 +1734,19 @@ function printSVG(orient){
     const bh=Math.min(3.2,rh*.36),by=y+rh*.55;
     if(!P)bar(t.id,true,t.cPlan||S.colors.plan,by,bh);
     else if(t.collapsed){const ls=leafIds(t.id).filter(l=>!byId[l].hideBar);if(!ls.length)return;
-      if(ls.length===1)bar(ls[0],true,byId[ls[0]].cPlan||S.colors.plan,by,bh);
+      if(c.block)bar(t.id,true,t.cPlan||byId[ls[0]].cPlan||S.colors.plan,by,bh);
+      else if(ls.length===1)bar(ls[0],true,byId[ls[0]].cPlan||S.colors.plan,by,bh);
       else{for(const l of ls){const q=C[l];if(!q||q.ps==null)continue;const a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${by}" width="${Math.max(.4,b-a)}" height="${bh}" fill="${byId[l].cPlan||S.colors.plan}"/>`}
-        const iv=ls.map(l=>C[l]).filter(q=>q&&q.ps!=null).map(q=>[q.ps,q.pe+1]).sort((p,q)=>p[0]-q[0]),un=[];
+        const iv=c.block?[[c.ps,c.pe+1]]:ls.map(l=>C[l]).filter(q=>q&&q.ps!=null).map(q=>[q.ps,q.pe+1]).sort((p,q)=>p[0]-q[0]),un=[];
         for(const v of iv){const u=un[un.length-1];if(u&&v[0]<=u[1])u[1]=Math.max(u[1],v[1]);else un.push(v.slice())}
         for(const[p,q]of un)g+=`<rect x="${X2(p)}" y="${by}" width="${Math.max(.4,X2(q)-X2(p))}" height="${bh}" fill="none" stroke="#333" stroke-width=".08"/>`}
-      if(ls.length>1){const a=X2(c.ps),b=X2(c.pe+1);g+=T((a+b)/2,by-.6,`${t.name}　${c.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`)+T(a-.5,by+bh*.8,String(num(c.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,by+bh*.8,String(num(c.pe+1)),`font-size="${f2s}" fill="#334"`)}}
+      if(ls.length>1&&!c.block){const a=X2(c.ps),b=X2(c.pe+1);g+=T((a+b)/2,by-.6,`${t.name}　${c.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`)+T(a-.5,by+bh*.8,String(num(c.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,by+bh*.8,String(num(c.pe+1)),`font-size="${f2s}" fill="#334"`)}}
   });
   /* 予定パス：前の工程の完了 → 後の工程の開始（線の点は画面と同じ） */
   if(V.showPlanLinks){const bh=Math.min(3.2,rh*.36);
     const hidP=id=>{if(byId[id]&&byId[id].hideBar)return true;const i=rowOf(id);return i!=null&&!!rows[i].t.hideBar};
     for(const l of state.links){if(l.kind!=='plan')continue;const ia=rowOf(l.from),ib=rowOf(l.to);if(ia==null||ib==null||ia===ib||hidP(l.from)||hidP(l.to))continue;
-      const a=C[l.from],b=C[l.to];if(!a||!b)continue;const how=l.how||'es',xa=how[0]==='s'?X2(a.ps):X2(a.pe+1),xb=how[1]==='e'?X2(b.pe+1):X2(b.ps);
+      const a=C[blkRef(l.from,l.to)],b=C[blkRef(l.to,l.from)];if(!a||!b)continue;const how=l.how||'es',xa=how[0]==='s'?X2(a.ps):X2(a.pe+1),xb=how[1]==='e'?X2(b.pe+1):X2(b.ps);
       const ya=y0+ia*rh+rh*.55+bh/2,yb=y0+ib*rh+rh*.55+(ib>ia?0:bh),col=S.colors.linkPlan;
       g+=`<path d="M${xa} ${ya}V${yb}${Math.abs(xb-xa)>.3?`M${xa} ${yb}H${xb}`:''}" stroke="${col}" stroke-width=".25" fill="none" marker-end="url(#pa)"/>`}}
   /* 工期終了線 */
@@ -2006,6 +2018,7 @@ function editCell(id,k,v){
     case'ae':t.ae=v;if(v&&!t.as)t.as=v;if(v&&(+t.prog||0)<100)t.prog=100;break;
     case'dur':{const d=Math.max(1,Math.round(+v||1));if(t.frame){state.settings.koji[t.frame]=d;break}if(t.anchor==='both')applyPlan(t,c.ps,addW(c.ps,d-1,c.cal));else{t.dur=d;t.durSrc='fixed'}break}
     /* 施工日数の直接入力：自動計算（数量÷日当り・歩掛）より優先。空にすると元の自動計算に戻す */
+    case'sumdur':{if(String(v).trim()===''){delete t.sumDur;break}const d=Math.round(+v);if(d>0)t.sumDur=d;break}
     case'work':{if(String(v).trim()===''){if(t.workMan){t.durSrc=t.workAuto||(+t.qty>0&&+t.daily>0?'yield':'work');delete t.workMan;delete t.workAuto}break}
       const w=+v;if(w>0){if(!t.workMan){t.workAuto=t.durSrc==='yield'||t.durSrc==='buk'?t.durSrc:(+t.qty>0&&+t.daily>0?'yield':'');t.workMan=true}t.work=Math.round(w*100)/100;t.durSrc='work'}break}
     case'qty':case'daily':{t[k]=v===''?'':+v;if(+t.qty>0&&+t.daily>0&&!(kids[id]||[]).length){if(t.workMan){if(!t.workAuto)t.workAuto='yield'}else t.durSrc='yield'}break}
