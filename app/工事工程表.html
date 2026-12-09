@@ -181,7 +181,7 @@ svg text{font-family:inherit}
 .pv .pvp{flex:1;overflow:auto;max-height:70vh;background:#e9ecef;padding:10px;text-align:center}
 .pv .pvp svg{background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.25);max-width:100%;height:auto}
 #relmenu{display:none;position:fixed;z-index:60;min-width:260px;max-width:520px;max-height:60vh;overflow:auto;background:var(--bg);border:1px solid #8a929c;border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
-#relmenu .h{font-weight:700;padding:2px 2px 6px}#relmenu .it{display:flex;align-items:center;gap:8px;padding:3px 2px;border-top:1px solid #eee}#relmenu .it span{flex:1}
+#relmenu .h{font-weight:700;padding:2px 2px 6px}#relmenu .h.rst{font-weight:400;border-bottom:1px solid #eee;margin-bottom:4px}#relmenu .h.rst label{display:flex;align-items:center;gap:6px;cursor:pointer}#relmenu .h.rst small{color:#667}#relmenu .it{display:flex;align-items:center;gap:8px;padding:3px 2px;border-top:1px solid #eee}#relmenu .it span{flex:1}
 #relmenu .it button{flex:none}#relmenu .ft{color:#667;padding-top:6px;border-top:1px solid #eee}
 #relinfo{display:none;position:absolute;right:16px;bottom:14px;z-index:5;max-width:min(460px,70%);background:var(--bg);border:1px dashed #8a929c;border-radius:6px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);pointer-events:none}
 #relinfo ul{margin:4px 0;padding-left:16px}
@@ -2288,11 +2288,19 @@ function rmRels(list){
   return true}
 function hideRelMenu(){const m=$('#relmenu');if(m)m.style.display='none'}
 function showRelMenu(id,ev){const m=$('#relmenu'),list=relsOf(id);
-  m.innerHTML=`<div class="h">「${esc(nm(id))}」の関連付け（${list.length}件）</div>`+(list.length?list.map((x,i)=>`<div class="it"><span>${esc(relText(x))}</span><button class="btn" data-rx="${i}">外す</button></div>`).join('')
+  /* 作業不能期間には施工しない：上位工程なら下の工程（日数だけの工程を除く）全部に付ける。混ざっているときはチェックを半分の表示にする */
+  const tg=(kids[id]||[]).length?leafIds(id).map(x=>byId[x]).filter(x=>x&&!x.frame):byId[id]&&!byId[id].frame?[byId[id]]:[];
+  const on=tg.filter(x=>x.restricted!==false).length,S=state.settings;
+  m.innerHTML=(tg.length?`<div class="h rst"><label><input type="checkbox" id="rm-rst"${on===tg.length?' checked':''}${owns(id)?'':' disabled'}> 作業不能期間（${esc(S.periods.map(p=>p.name).join('、')||'未設定')}）には施工しない${tg.length>1?`<small>（下の工程 ${tg.length}件${on&&on<tg.length?`、うち ${on}件が施工しない`:''}）</small>`:''}</label></div>`:'')
+    +`<div class="h">「${esc(nm(id))}」の関連付け（${list.length}件）</div>`+(list.length?list.map((x,i)=>`<div class="it"><span>${esc(relText(x))}</span><button class="btn" data-rx="${i}">外す</button></div>`).join('')
     +(list.length>1?`<div class="it"><span></span><button class="btn danger" data-rx="all">すべて外す</button></div>`:''):'<div class="ft">関連付けはありません</div>')
     +`<div class="ft">2つのバーの間だけ外すときは、1つ目を左クリックしてから2つ目を右クリック</div>`;
   m.style.display='block';const W=innerWidth,H=innerHeight,r=m.getBoundingClientRect();
   m.style.left=Math.max(4,Math.min(ev.clientX,W-r.width-8))+'px';m.style.top=Math.max(4,Math.min(ev.clientY,H-r.height-8))+'px';
+  const ck=$('#rm-rst');if(ck){ck.indeterminate=on>0&&on<tg.length;
+    ck.onchange=()=>{if(!owns(id)){deny();ck.checked=!ck.checked;return}const v=ck.checked;
+      mutate(()=>{for(const x of tg)x.restricted=v});
+      toast(`「${nm(id)}」${tg.length>1?`の下の工程 ${tg.length}件`:''}を、作業不能期間${v?'には施工しない':'でも施工する'}にしました（元に戻す：Ctrl+Z）`);showRelMenu(id,ev)}}
   m.onclick=e=>{const b=e.target.closest('[data-rx]');if(!b)return;const v=b.dataset.rx,sel2=v==='all'?list:[list[+v]];
     if(rmRels(sel2)){toast(`関連付けを${sel2.length}件外しました（元に戻す：Ctrl+Z）`);if(v==='all'||list.length<=1)hideRelMenu();else showRelMenu(id,ev)}}}
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#relmenu'))hideRelMenu()},true);
