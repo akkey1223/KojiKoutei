@@ -1213,7 +1213,7 @@ function comp(t,vis){
         if(P&&P.back){pe=P.ps-1;ps=startFrom(pe,dur,false);back=[{h:p.id,key:'startRule',ref:t.id,base:'end',off:1}]}
         else s=parse(K.from)??parse(t.startRule&&t.startRule.date)??todayN}
       else if(t.frame==='prep'){const y=ff('yoyu'),Y=y&&comp(y,vis);s=Y?Y.pe+1:(parse(K.from)??todayN)}
-      else{let m=-Infinity;for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length)continue;const X=comp(BLK[x.id]?byId[BLK[x.id]]:x,vis);if(X)m=Math.max(m,X.pe)}s=isFinite(m)?m+1:(parse(K.from)??todayN)}
+      else{let m=-Infinity;for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length||hidUnder(x.id,null))continue;const X=comp(BLK[x.id]?byId[BLK[x.id]]:x,vis);if(X)m=Math.max(m,X.pe)}s=isFinite(m)?m+1:(parse(K.from)??todayN)}
       if(s!=null){ps=s;pe=endFrom(ps,dur,false)}
     }
     else if(t.anchor==='end'){let e=resolve(t.endRule,cal,vis,t.id,'endRule');if(e==null){e=todayN;err='完了日の基準を解決できません（循環参照または未設定）'}pe=snapB(e,cal);ps=startFrom(pe,dur,cal)}
@@ -1268,7 +1268,7 @@ function critPath(){
     if(c.pin)continue;
     if(t.frame&&!c.back){
       if(t.frame==='prep'){const y=state.tasks.find(x=>x.frame==='yoyu');if(y&&C[y.id]&&C[y.id].pe+1===c.ps){out.edges.push({from:y.id,fromSide:'end',to:id,toSide:'start',offset:1});stack.push([y.id,'end'])}}
-      else if(t.frame==='clean'){for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length)continue;const xi=blkRef(x.id,id),X=C[xi];if(X&&X.pe+1===c.ps)go(xi,'end',{fromSide:'end',to:id,toSide:'start',offset:1})}}
+      else if(t.frame==='clean'){for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length||hidUnder(x.id,null))continue;const xi=blkRef(x.id,id),X=C[xi];if(X&&X.pe+1===c.ps)go(xi,'end',{fromSide:'end',to:id,toSide:'start',offset:1})}}
       continue}
     if(c.back){for(const r of c.back){const H=C[r.h];if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=snapB(addW(hd,-r.off,c.cal),c.cal);
         if(r.base==='end'?v===c.pe:v===c.ps){const hs=r.key==='endRule'?'end':'start';go(r.h,hs,{fromSide:hs,to:id,toSide:r.base,offset:-r.off,rev:true})}}
@@ -1329,6 +1329,7 @@ function visRange(t){const c=C[t.id];if(!c||!c.parent)return c;const ls=visLeave
   if(ls.length===leafIds(t.id).length||c.block)return c;
   const q=ls.map(l=>C[l]),ps=Math.min(...q.map(x=>x.ps)),pe=Math.max(...q.map(x=>x.pe));
   return Object.assign({},c,{ps,pe,dur:span(ps,pe,c.cal),segs:mergeSegs(q.flatMap(x=>x.segs||[[x.ps,x.pe]]),c.cal)})}
+/* 跡片付けの開始日（ほかの工程がすべて終わった翌日）も、ランプを消した工程（またはその下）は数えない */
 /* ランプを消した工程（またはその下）か：行の工程 rid から id までのどこかが消えていれば true */
 function hidUnder(id,rid){let x=byId[id];while(x){if(x.hideBar)return true;if(x.id===rid)break;x=byId[x.parent]}return false}
 function leafIds(id){const out=[];const w=x=>{const ch=kids[x]||[];if(!ch.length)out.push(x);else ch.forEach(c=>w(c.id))};w(id);return out}
