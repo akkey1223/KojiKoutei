@@ -1129,6 +1129,11 @@ function buildBlk(){BLK={};const ps=state.tasks.filter(t=>(kids[t.id]||[]).lengt
   for(const P of ps)for(const l of leafIds(P.id))if(!BLK[l])BLK[l]=P.id}
 const blkRef=(ref,hid)=>{const P=BLK[ref];return P&&BLK[hid]!==P&&P!==hid?P:ref};
 function recompute(){offCache.clear();normalize();index();buildBlk();planDirections();C={};for(const t of state.tasks)comp(t,new Set());CRIT=null;
+  /* ブロックにした上位工程：下の工程から計算した期間・進捗・実施を、全部の計算が済んでから入れる */
+  for(const t of state.tasks){const c=C[t.id];if(!c||!c.block)continue;const cx=leafIds(t.id).map(l=>C[l]).filter(Boolean);if(!cx.length)continue;
+    const a=Math.min(...cx.map(x=>x.ps)),b=Math.max(...cx.map(x=>x.pe)),ws=cx.reduce((s,x)=>s+x.dur,0),A=cx.filter(x=>x.as!=null);
+    c.block={pe0:b,dur0:span(a,b,c.cal)};c.prog=ws?cx.reduce((s,x)=>s+x.dur*x.prog,0)/ws:0;
+    if(A.length){c.as=Math.min(...A.map(x=>x.as));c.aeDraw=Math.max(...A.map(x=>x.aeDraw));c.ae=cx.every(x=>x.ae!=null)?c.aeDraw:null;c.asegs=mergeSegs(A.flatMap(x=>x.asegs),c.cal)}}
   /* 期限：日程は動かさず、予定完了日が期限を過ぎた日数（休日考慮時は稼働日）を求める */
   for(const t of state.tasks){const c=C[t.id];if(!c||c.parent||!t.deadline)continue;const dl=curOf(t.deadline,c.cal);if(dl==null)continue;c.dl=dl;
     let k=0;if(c.pe>dl){if(c.cal){for(let n=dl+1;n<=c.pe;n++)if(!off(n))k++;k=Math.max(1,k)}else k=c.pe-dl}c.over=k}}
@@ -1159,7 +1164,24 @@ function comp(t,vis){
   if(vis.has(t.id))return null;
   vis.add(t.id);
   const ch=kids[t.id]||[],cal=calOf(t);let r;
-  if(ch.length){
+  if(ch.length&&t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){
+    /* 暦日数を直接入力して畳んだ上位工程（ブロック）。中の工程を全部は計算しない：
+       完了日を後ろの工程から決める細別（完了日基準・逆算）まで計算すると、後ろの工程→この上位工程→その細別 と循環するため */
+    const d=Math.max(1,Math.round(+t.sumDur)),L=leafIds(t.id).filter(l=>BLK[l]===t.id),pcal=cal&&L.every(l=>calOf(byId[l]));
+    let ps,pe;const back=[];
+    /* アンカーより前（逆算）のときは、後ろの工程から上位工程の完了日を決め、そこから sumDur 日さかのぼって開始日にする */
+    let pe1=Infinity,ps1=Infinity;
+    for(const l of L)for(const x of REVIN[l]||[]){if(BLK[x.h]===t.id)continue;let hid=blkRef(x.h,l),H=byId[hid]&&comp(byId[hid],vis);if(!H&&hid!==x.h){hid=x.h;H=comp(byId[x.h],vis)}if(!H)continue;
+      const v=addW(x.key==='endRule'?H.pe:H.ps,-x.off,pcal);back.push(Object.assign({},x,{h:hid}));if(x.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
+    if(back.length){pe=isFinite(pe1)?snapB(pe1,pcal):Infinity;if(isFinite(ps1))pe=Math.min(pe,endFrom(snapB(ps1,pcal),d,pcal));ps=startFrom(pe,d,pcal)}
+    else{
+      /* 開始日：前の工程から開始日が決まる細別のうち、いちばん早い開始日 */
+      const fw=L.filter(l=>!REVIN[l]&&byId[l].anchor!=='end');ps=Infinity;
+      for(const l of(fw.length?fw:L)){const X=comp(byId[l],vis);if(X)ps=Math.min(ps,X.ps)}
+      if(!isFinite(ps))ps=todayN;ps=snapF(ps,pcal);pe=endFrom(ps,d,pcal)}
+    r={parent:true,segs:workSegs(ps,pe,pcal),asegs:[],ps,pe,dur:d,prog:0,as:null,ae:null,aeDraw:null,cal:pcal,err:'',block:{pe0:pe,dur0:d}};
+    if(back.length)r.back=back;
+  }else if(ch.length){
     let ps=Infinity,pe=-Infinity,as=Infinity,ae=-Infinity,ws=0,pgs=0,anyA=false,allDone=true;
     for(const c of ch){const x=comp(c,vis);if(!x)continue;ps=Math.min(ps,x.ps);pe=Math.max(pe,x.pe);ws+=x.dur;pgs+=x.dur*x.prog;
       if(x.as!=null){anyA=true;as=Math.min(as,x.as);ae=Math.max(ae,x.aeDraw)}if(x.ae==null)allDone=false}
@@ -1168,21 +1190,13 @@ function comp(t,vis){
     const cx=ch.map(c=>C[c.id]).filter(Boolean),pcal=cal&&cx.every(x=>x.cal);
     const segs=mergeSegs(cx.flatMap(x=>x.segs),pcal),asegs=mergeSegs(cx.flatMap(x=>x.asegs),pcal);
     r={parent:true,segs,asegs,ps,pe,dur:span(ps,pe,pcal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal:pcal,err:''};
-    if(t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){const d=Math.max(1,Math.round(+t.sumDur));r.block={pe0:r.pe,dur0:r.dur};
-      /* アンカーより前（逆算）のときは、後ろの工程から上位工程の完了日を決め、そこから sumDur 日さかのぼって開始日にする */
-      let pe1=Infinity,ps1=Infinity;const back=[];
-      for(const l of leafIds(t.id))if(BLK[l]===t.id)for(const x of REVIN[l]||[]){if(BLK[x.h]===t.id)continue;const hid=blkRef(x.h,l),H=byId[hid]&&comp(byId[hid],vis);if(!H)continue;
-        const v=addW(x.key==='endRule'?H.pe:H.ps,-x.off,r.cal);back.push(Object.assign({},x,{h:hid}));if(x.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
-      if(back.length){let pe=isFinite(pe1)?snapB(pe1,r.cal):Infinity;if(isFinite(ps1))pe=Math.min(pe,endFrom(snapB(ps1,r.cal),d,r.cal));r.pe=pe;r.ps=startFrom(pe,d,r.cal);r.back=back}
-      else r.pe=endFrom(r.ps,d,r.cal);
-      r.dur=d;r.segs=workSegs(r.ps,r.pe,r.cal)}
   }else{
     const D=calcDur(t),dur=D.dur;let ps,pe,err='',back=null;
     if(t.pin&&parse(t.pin)!=null){ps=snapF(parse(t.pin),cal);pe=endFrom(ps,dur,cal)}
     else if(REVIN[t.id]){
       /* 逆算：後の工程（拘束されている側）の日付から、このタスクの完了日（または開始日）を決める */
       let pe1=Infinity,ps1=Infinity;back=[];
-      for(const r of REVIN[t.id]){const hid=blkRef(r.h,t.id),H=byId[hid]&&comp(byId[hid],vis);if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=addW(hd,-r.off,cal);back.push(hid===r.h?r:Object.assign({},r,{h:hid}));if(r.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
+      for(const r of REVIN[t.id]){let hid=blkRef(r.h,t.id),H=byId[hid]&&comp(byId[hid],vis);if(!H&&hid!==r.h){hid=r.h;H=comp(byId[r.h],vis)}if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=addW(hd,-r.off,cal);back.push(hid===r.h?r:Object.assign({},r,{h:hid}));if(r.base==='end')pe1=Math.min(pe1,v);else ps1=Math.min(ps1,v)}
       if(!isFinite(pe1)&&!isFinite(ps1)){pe1=todayN;err='逆算の基準を解決できません'}
       pe=isFinite(pe1)?snapB(pe1,cal):Infinity;
       if(isFinite(ps1))pe=Math.min(pe,endFrom(snapB(ps1,cal),dur,cal));
