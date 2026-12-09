@@ -138,7 +138,6 @@ svg text{font-family:inherit}
 .todayc{fill:#d62828;opacity:.07}
 .todayl{stroke:#d62828;stroke-width:1.5}
 .todayh{fill:#d62828;opacity:.18}
-.hb{fill:var(--bg);opacity:.55;pointer-events:none}
 .pg{fill:#000;opacity:.28;pointer-events:none}
 .err .pb{stroke:var(--bad);stroke-width:2;stroke-dasharray:3 2}
 .lb{font-size:11px;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:3px;pointer-events:none}
@@ -365,7 +364,7 @@ table.ut td{border-top:1px solid var(--line2)}
     </div><div class="rc">工事の設定</div></div>
   </div>
 </header>
-<main id="main">
+<main>
   <div id="left"><div id="lhead"></div><div id="lbody"><div id="lin"></div><div id="dropind"></div></div></div>
   <div id="split" title="ドラッグで幅を変更"></div>
   <div id="right"><div id="rhead"><svg id="hsvg"></svg></div><div id="rbody"><svg id="csvg"></svg></div><div id="pathbar"></div><div id="relinfo"></div></div><div id="relmenu"></div>
@@ -376,7 +375,7 @@ table.ut td{border-top:1px solid var(--line2)}
 <div id="tip"></div>
 <div id="toast"></div>
 <div id="modal"><div id="mbox"></div></div>
-<datalist id="dl-who"></datalist><datalist id="dl-proc"></datalist>
+<datalist id="dl-who"></datalist>
 <!-- PDFの読み込みに使う部品（build.py が埋め込む）。pdf.js：Apache License 2.0 -->
 <script type="text/plain" id="lib-pdfjs">@@PDFJS@@</script>
 <script type="text/plain" id="lib-pdfworker">@@PDFWORKER@@</script>
@@ -538,7 +537,6 @@ function fill(o){
 /* 以前の既定の色（予定バー #2563c9、予定パス #2563c9、実施パス #c2410c）は新しい既定（水色・赤・赤）に置き換える */
 function migColors(c){if(c.plan==='#2563c9')c.plan='#00ffff';if(c.linkPlan==='#2563c9')c.linkPlan='#ff0000';if(c.linkAct==='#c2410c')c.linkAct='#ff0000';return c}
 function fixProc(ts){const by={};for(const t of ts)by[t.id]=t;const memo={},get=(t,g=0)=>{if(memo[t.id]!=null)return memo[t.id];const v=t.proc;let n;if(typeof v==='number'||String(v??'').trim())n=procNum(v);else n=t.parent&&by[t.parent]&&g<99?get(by[t.parent],g+1):1;return memo[t.id]=n};for(const t of ts)t.proc=get(t);for(const t of ts)t.proc=memo[t.id];return ts}
-const dataObj=()=>({title:state.title,sample:state.sample,savedAt:state.savedAt,settings:state.settings,view:state.view,tasks:state.tasks,links:state.links});
 
 /* ---------- 計算 ---------- */
 const nm=id=>{const t=byId[id];return t?((WBS[id]?WBS[id]+' ':'')+t.name):'（不明）'};
@@ -549,7 +547,7 @@ const rateOf=t=>{const v=t.rainRate;return v===''||v==null||!isFinite(+v)?(+stat
 function bukOf(t){if(t.buk&&t.buk.length)return t.buk;const P=t.bukUse&&byId[t.parent];if(!P||!(P.buk||[]).length)return[];return P.buk.map((b,i)=>Object.assign({},b,{use:t.bukUse?!!t.bukUse[i]:!!b.use}))}
 const subP=t=>{const k=t&&kids[t.id];return!!(k&&k.length&&k.some(x=>Array.isArray(x.bukUse)))};
 /* Excel の ROUND(x,0) と同じ四捨五入（浮動小数の誤差を先に丸める） */
-const xround=x=>Math.round(Math.round(x*1e6)/1e6),xceil=x=>Math.ceil(Math.round(x*1e6)/1e6);
+const xceil=x=>Math.ceil(Math.round(x*1e6)/1e6);
 /* 親の暦日数（分ける前の細別の施工日数から出したもの）を下位工程に配分する。
    条件：下位工程が全部「施工日数を入力」で、その合計が親の施工日数（切り上げ済み）と同じ。
    配分：各下位工程の 施工日数×(1＋雨休率)÷班数 の割合で最大剰余法（各1日以上） */
@@ -651,6 +649,12 @@ function mergeSegs(list,cal){
     out.push(g)}
   return out;
 }
+/* 下の工程（cs）をまとめた上位工程の期間・進捗・実績 */
+function aggC(cs,cal){
+  let ps=Infinity,pe=-Infinity,as=Infinity,ae=-Infinity,ws=0,pgs=0,anyA=false,allDone=true;
+  for(const x of cs){ps=Math.min(ps,x.ps);pe=Math.max(pe,x.pe);ws+=x.dur;pgs+=x.dur*x.prog;if(x.as!=null){anyA=true;as=Math.min(as,x.as);ae=Math.max(ae,x.aeDraw)}if(x.ae==null)allDone=false}
+  if(!isFinite(ps)){ps=pe=todayN}
+  return{parent:true,segs:mergeSegs(cs.flatMap(x=>x.segs),cal),asegs:mergeSegs(cs.flatMap(x=>x.asegs),cal),ps,pe,dur:span(ps,pe,cal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal,err:''}}
 function comp(t,vis){
   if(C[t.id])return C[t.id];
   if(vis.has(t.id))return null;
@@ -674,14 +678,10 @@ function comp(t,vis){
     r={parent:true,segs:workSegs(ps,pe,pcal),asegs:[],ps,pe,dur:d,prog:0,as:null,ae:null,aeDraw:null,cal:pcal,err:'',block:{pe0:pe,dur0:d}};
     if(back.length)r.back=back;
   }else if(ch.length){
-    let ps=Infinity,pe=-Infinity,as=Infinity,ae=-Infinity,ws=0,pgs=0,anyA=false,allDone=true;
-    for(const c of ch){const x=comp(c,vis);if(!x)continue;ps=Math.min(ps,x.ps);pe=Math.max(pe,x.pe);ws+=x.dur;pgs+=x.dur*x.prog;
-      if(x.as!=null){anyA=true;as=Math.min(as,x.as);ae=Math.max(ae,x.aeDraw)}if(x.ae==null)allDone=false}
-    if(!isFinite(ps)){ps=pe=todayN}
+    for(const c of ch)comp(c,vis);
     /* 下の工程に作業不能期間でも施工するもの（出水期の中の工事など）があれば、上位工程の暦日数は作業不能期間も数える */
-    const cx=ch.map(c=>C[c.id]).filter(Boolean),pcal=cal&&cx.every(x=>x.cal);
-    const segs=mergeSegs(cx.flatMap(x=>x.segs),pcal),asegs=mergeSegs(cx.flatMap(x=>x.asegs),pcal);
-    r={parent:true,segs,asegs,ps,pe,dur:span(ps,pe,pcal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal:pcal,err:''};
+    const cx=ch.map(c=>C[c.id]).filter(Boolean);
+    r=aggC(cx,cal&&cx.every(x=>x.cal));
   }else{
     const D=calcDur(t),dur=D.dur;let ps,pe,err='',back=null;
     if(t.pin&&parse(t.pin)!=null){ps=snapF(parse(t.pin),cal);pe=endFrom(ps,dur,cal)}
@@ -875,9 +875,7 @@ function groupRows(out){
   fr('yoyu');fr('prep');
   for(const k of keys){
     const ts=M.get(k),id='grp:'+k,G={id,name:'工程区分 '+k,parent:null,collapsed:GCOL.has(id),grp:true,proc:k},cs=ts.map(t=>C[t.id]).filter(Boolean);
-    let ps=Infinity,pe=-Infinity,as=Infinity,ae=-Infinity,ws=0,pgs=0,anyA=false,allDone=true;
-    for(const x of cs){ps=Math.min(ps,x.ps);pe=Math.max(pe,x.pe);ws+=x.dur;pgs+=x.dur*x.prog;if(x.as!=null){anyA=true;as=Math.min(as,x.as);ae=Math.max(ae,x.aeDraw)}if(x.ae==null)allDone=false}
-    C[id]={parent:true,grp:true,segs:mergeSegs(cs.flatMap(x=>x.segs),false),asegs:mergeSegs(cs.flatMap(x=>x.asegs),false),ps,pe,dur:span(ps,pe,false),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal:false,err:''};
+    C[id]={parent:true,grp:true,...aggC(cs,false)};
     WBS[id]='';
     out.push({t:G,depth:0,wbs:'',grp:true,n:ts.length});
     if(!G.collapsed)for(const t of ts)out.push({t,depth:1,wbs:WBS[t.id]});
@@ -1036,6 +1034,11 @@ function renderChart(){
     if(mode.rel&&mode.last===t.id)fg+=`<rect x="${x1-3}" y="${top+1}" width="${w+6}" height="${HALF-1}" rx="4" class="pick"/>`;
     if(mode.path&&mode.last===t.id){if(V.kind==='plan'||c.as==null)fg+=`<rect x="${x1-3}" y="${top+(V.kind==='plan'?1:HALF)}" width="${w+6}" height="${HALF-1}" rx="4" class="pick"/>`;else fg+=`<rect x="${X(c.as)-3}" y="${top+HALF}" width="${X(c.aeDraw+1)-X(c.as)+6}" height="${HALF-1}" rx="4" class="pick"/>`}};
   /* 子のタスクバー（畳んだ親の行にも同じ形で描く） */
+  /* バーの左に開始日、右に完了日・名称を書く。書き終わった右端を返す */
+  const sideLbl=(t,c,top,x1,x2,gap)=>{if(V.lblStart)lb+=`<text x="${x1-4}" y="${top+13}" class="lb" text-anchor="end">${md(c.ps)}</text>`;
+    let lx=x2+gap;if(V.lblEnd){lb+=`<text x="${lx}" y="${top+13}" class="lb">${md(c.pe)}</text>`;lx+=md(c.pe).length*6.3+6}
+    if(V.lblName){lb+=`<text x="${lx}" y="${top+13}" class="lb nm">${esc(t.name)}</text>`;lx+=t.name.length*11.5+6}
+    return lx};
   const leafBar=(t,top,inRow)=>{
     const c=C[t.id],cp=t.cPlan||S.colors.plan,ca=t.cAct||S.colors.act,tip=tipOf(t,c),x1=X(c.ps),x2=X(c.pe+1),w=x2-x1;
     /* 作業不能期間をまたぐときは作業できる区間だけにバーを描き、区間の間は細い破線でつなぐ（1本の工程のまま） */
@@ -1055,9 +1058,7 @@ function renderChart(){
     if(si){const same=inRow==='row'?si.peers.filter(o=>SUBI[o].j<si.j&&C[o].ps===c.ps).length:0,bx=(w>=24?x1+9:x1-9)+same*17;lb+=`<g data-lid="${t.id}" data-sub="1"><circle cx="${bx}" cy="${top+HALF/2+1}" r="7.5" fill="${si.col}" stroke="#fff" stroke-width="1.2"/><text x="${bx}" y="${top+HALF/2+4.5}" class="lbin" text-anchor="middle" style="fill:${txtC(si.col)}">${si.j+1}</text></g>`}
     if(t.id===sel&&(inRow||V.show!=='both')){fg+=`<rect x="${x1-2}" y="${top+1}" width="${w+4}" height="${HALF-1}" rx="4" class="selbar"/>`;if(c.as!=null)fg+=`<rect x="${X(c.as)-2}" y="${top+HALF}" width="${X(c.aeDraw+1)-X(c.as)+4}" height="${HALF-1}" rx="4" class="selbar"/>`}
     if(inRow){if(inRow==='lbl'&&V.lblName&&w>t.name.length*11+(si?30:8))lb+=`<text x="${x1+w/2+(si?9:0)}" y="${top+13}" class="lbin" text-anchor="middle" style="fill:${t.barFill?'#000':txtC(cp)}">${esc(t.name)}</text>`}
-    else{if(V.lblStart)lb+=`<text x="${x1-4}" y="${top+13}" class="lb" text-anchor="end">${md(c.ps)}</text>`;
-      let lx=x2+(END_IN.has(t.id)?14:4);if(V.lblEnd){lb+=`<text x="${lx}" y="${top+13}" class="lb">${md(c.pe)}</text>`;lx+=md(c.pe).length*6.3+6}
-      if(V.lblName){lb+=`<text x="${lx}" y="${top+13}" class="lb nm">${esc(t.name)}</text>`;lx+=t.name.length*11.5+6}
+    else{const lx=sideLbl(t,c,top,x1,x2,END_IN.has(t.id)?14:4);
       if(c.over)lb+=`<text x="${lx}" y="${top+13}" class="lb ovt">期限超過 ${c.over}日</text>`}
     pick(t,c,top);
   };
@@ -1074,9 +1075,7 @@ function renderChart(){
       if(UA.length)fg+=`<g data-part="act" data-lid="${t.id}"><title>${tip}</title>${UA.map(([a,b])=>`<rect x="${X(a)}" y="${top+HALF+2}" width="${X(b+1)-X(a)}" height="${HALF-5}" rx="3" fill="${ca}" fill-opacity=".8"/>`).join('')}</g>`;
       if(crit)for(const[a,b]of UP)fg+=`<rect x="${X(a)-1.5}" y="${top+1.5}" width="${X(b+1)-X(a)+3}" height="${HALF-2}" rx="4" class="crb" stroke="${S.colors.crit}"><title>クリティカルパスを含む</title></rect>`;
       if(t.id===sel)fg+=`<rect x="${x1-2}" y="${top+1}" width="${x2-x1+4}" height="${HALF-1}" rx="4" class="selbar"/>`;
-      if(V.lblStart)lb+=`<text x="${x1-4}" y="${top+13}" class="lb" text-anchor="end">${md(c.ps)}</text>`;
-      let lx=x2+4;if(V.lblEnd){lb+=`<text x="${lx}" y="${top+13}" class="lb">${md(c.pe)}</text>`;lx+=md(c.pe).length*6.3+6}
-      if(V.lblName)lb+=`<text x="${lx}" y="${top+13}" class="lb nm">${esc(t.name)}</text>`;
+      sideLbl(t,c,top,x1,x2,4);
       pick(t,c,top);return}
     if(V.showParBar===false&&!t.collapsed)return;
     const cp=t.cPlan||S.colors.parent,ca=t.cAct||S.colors.act,tip=tipOf(t,c);
@@ -1086,9 +1085,7 @@ function renderChart(){
     fg+=`<g data-part="plan"><title>${tip}${sg.length>1?esc('\n期間：'+sg.map(([a2,b2])=>md(a2)+'〜'+md(b2)).join('、')):''}</title>${pp}</g>`;
     if(c.as!=null){fg+=`<g data-part="act"><title>${tip}</title>${(c.asegs&&c.asegs.length?c.asegs:[[c.as,c.aeDraw]]).map(([p1,p2])=>`<rect x="${X(p1)}" y="${top+HALF+4}" width="${X(p2+1)-X(p1)}" height="7" fill="${ca}" opacity=".85"/>`).join('')}</g>`;
       if(V.lblAct){lb+=`<text x="${X(c.as)-4}" y="${top+HALF+13}" class="lb ac" text-anchor="end">${md(c.as)}</text>`;if(c.ae!=null)lb+=`<text x="${X(c.ae+1)+4}" y="${top+HALF+13}" class="lb ac">${md(c.ae)}</text>`}}
-    if(V.lblStart)lb+=`<text x="${x1-4}" y="${top+13}" class="lb" text-anchor="end">${md(c.ps)}</text>`;
-    let lx=x2+4;if(V.lblEnd){lb+=`<text x="${lx}" y="${top+13}" class="lb">${md(c.pe)}</text>`;lx+=md(c.pe).length*6.3+6}
-    if(V.lblName)lb+=`<text x="${lx}" y="${top+13}" class="lb nm">${esc(t.name)}</text>`;
+    sideLbl(t,c,top,x1,x2,4);
     pick(t,c,top);
   });
   const rowOf=id=>LROW[id]!=null?LROW[id]:RI[visId(id)];
@@ -1224,7 +1221,7 @@ function printPlan(orient){
   const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
   const noteH=PR.note&&(G.length||Rr.length)?14+6*(G.length+1)+(Rr.length?10+6*(Rr.length+1):0):0;
   const fit=o=>{const W=o==='land'?420:297,H=o==='land'?297:420,m=8,cw=78,head=26,leg=9;
-    const ch=H-2*m-head-leg-noteH,rh=ch/Math.max(rows.length,1),dw=(W-2*m-cw)/(d1-d0);return{W,H,m,cw,head,leg,ch,rh,dw,o}};
+    const ch=H-2*m-head-leg-noteH,rh=ch/Math.max(rows.length,1),dw=(W-2*m-cw)/(d1-d0);return{W,H,m,cw,head,leg,ch,rh,dw,o,d0,d1}};
   if(orient==='land'||orient==='port')return fit(orient);
   const sc=f=>Math.min(f.rh/7,f.dw*PR.step/9);   /* 行の高さ7mm・10日で9mm を目安に、足りない方で比べる */
   const a=fit('land'),b=fit('port');return sc(b)>sc(a)*1.08?b:a;
@@ -1232,10 +1229,7 @@ function printPlan(orient){
 function printSVG(orient){
   const L=printPlan(orient),K=state.settings.koji,S=state.settings,V=state.view,k0=parse(K.from),k1=parse(K.to);
   const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
-  let[d0,d1]=printSpan(rows);
-  if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
-  const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
-  const{W,H,m,cw,head,leg,rh}=L,dw=L.dw,x0=m+cw,y0=m+head,cy=y0+rows.length*rh,X2=n=>x0+(n-d0)*dw;
+  const{W,H,m,cw,head,leg,rh,dw,d0,d1}=L,x0=m+cw,y0=m+head,cy=y0+rows.length*rh,X2=n=>x0+(n-d0)*dw;
   const fs=Math.max(1.8,Math.min(3.2,rh*.42)),f2s=Math.max(1.6,Math.min(2.6,rh*.34)),num=n=>n-(k0??d0);
   const T=(x,y,t,o='')=>`<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" ${o}>${esc(t)}</text>`;
   let g='';
@@ -2093,7 +2087,6 @@ $('#split').addEventListener('pointerdown',e=>{sdrag={x:e.clientX,w:$('#left').g
 const PALETTE=[['#ff0000','赤'],['#ffff00','黄'],['#00ff00','緑'],['#00ffff','水色'],['#0000ff','青'],['#ff00ff','紫'],
   ['#ff9999','赤（パステル）'],['#ffff99','黄（パステル）'],['#99ff99','緑（パステル）'],['#99ffff','水色（パステル）'],['#9999ff','青（パステル）'],['#ff99ff','紫（パステル）'],
   ['#ffffff','白'],['#c0c0c0','灰（淡）'],['#808080','灰（濃）'],['#000000','黒']];
-const inPal=c=>!!c&&PALETTE.some(p=>p[0]===String(c).toLowerCase());
 /* パスの線の色見本：パステルを除く6色＋灰（濃）・黒 */
 const PALETTE_LINE=PALETTE.filter(([c])=>!/^#(ff9999|ffff99|99ff99|99ffff|9999ff|ff99ff|ffffff|c0c0c0)$/.test(c));
 /* 色見本から選ぶ欄。選んだ色は隠し入力 id に入れて change を出す。def があれば「既定」（値は空）を先頭に置く */
@@ -2178,7 +2171,8 @@ ${lks.length?`<ul class="lst">${lks.map(l=>`<li><span>${l.kind==='plan'?'予定'
     const bkEl=$('#d-buk');
     if(bkEl){
       const redraw=()=>{const tmp=Object.assign({},t,{qty:g('qty').value});bkEl.innerHTML=bukRows(tmp,bk,MST);sync()};
-      curMaster().then(M=>{MST=M;$('#d-mst').textContent=M?`日当りの候補：日当りマスタ ${M.info.nendo||M.key}（${M.info.app||''}）`:'日当りマスタが共有フォルダにないため、候補は出ません（「書き出し・読み込み」で登録できます）';redraw()});
+      curMaster().then(M=>{const e=$('#d-mst');if(!e)return;   /* 読み込みの前に画面を閉じたとき */
+        MST=M;e.textContent=M?`日当りの候補：日当りマスタ ${M.info.nendo||M.key}（${M.info.app||''}）`:'日当りマスタが共有フォルダにないため、候補は出ません（「書き出し・読み込み」で登録できます）';redraw()});
       bkEl.addEventListener('change',e=>{const el=e.target,i=el.dataset.bk;if(i==null)return;e.stopPropagation();const b=bk[+i],f=el.dataset.f;
         if(f==='use')b.use=el.checked;
         else if(f==='ratio')b.ratio=+el.value||1;
@@ -2661,7 +2655,7 @@ function buildKoteiXml(fileName){
   /* 2) 接続：日付を決めている関連付けを1つ選ぶ */
   const keyOf=(id,base)=>{if(pkey.has(id))return pkey.get(id);const L=leafOf(id).filter(x=>pkey.has(x));if(!L.length)return null;
     const pick=base==='start'?L.reduce((a,b)=>C[b].ps<C[a].ps?b:a):L.reduce((a,b)=>C[b].pe>C[a].pe?b:a);return pkey.get(pick)};
-  const wdiff=(a,b,cal)=>{/* addW(a,k,cal)===b となる k */if(!cal)return b-a;let k=0;if(b>a){for(let n=a+1;n<=b;n++)if(!off(n))k++}else{for(let n=a-1;n>=b;n--)if(!off(n))k--}return k};
+  const wdiff=diffW;   /* addW(a,k,cal)===b となる k */
   const CONN=new Map();
   for(const n of L4s)for(const p of n.pers){
     const c=C[p.id];if(!c)continue;let cn=null;
