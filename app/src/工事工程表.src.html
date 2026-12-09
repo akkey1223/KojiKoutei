@@ -702,7 +702,10 @@ function comp(t,vis){
         if(P&&P.back){pe=P.ps-1;ps=startFrom(pe,dur,false);back=[{h:p.id,key:'startRule',ref:t.id,base:'end',off:1}]}
         else s=parse(K.from)??parse(t.startRule&&t.startRule.date)??todayN}
       else if(t.frame==='prep'){const y=ff('yoyu'),Y=y&&comp(y,vis);s=Y?Y.pe+1:(parse(K.from)??todayN)}
-      else{let m=-Infinity;for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length||hidUnder(x.id,null))continue;const X=comp(BLK[x.id]?byId[BLK[x.id]]:x,vis);if(X)m=Math.max(m,X.pe)}s=isFinite(m)?m+1:(parse(K.from)??todayN)}
+      else{
+        /* 跡片付け：関連付け（開始日の基準）を付けていれば、それに合わせる。無ければほかの工程がすべて終わった翌日 */
+        const rr=t.startRule;if(rr&&rr.type==='rel'&&(rr.refs||[]).some(e=>byId[e.ref]))s=resolve(rr,false,vis,t.id,'startRule');
+        if(s==null){let m=-Infinity;for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length||hidUnder(x.id,null))continue;const X=comp(BLK[x.id]?byId[BLK[x.id]]:x,vis);if(X)m=Math.max(m,X.pe)}s=isFinite(m)?m+1:(parse(K.from)??todayN)}}
       if(s!=null){ps=s;pe=endFrom(ps,dur,false)}
     }
     else if(t.anchor==='end'){let e=resolve(t.endRule,cal,vis,t.id,'endRule');if(e==null){e=todayN;err='完了日の基準を解決できません（循環参照または未設定）'}pe=snapB(e,cal);ps=startFrom(pe,dur,cal)}
@@ -757,6 +760,7 @@ function critPath(){
     if(c.pin)continue;
     if(t.frame&&!c.back){
       if(t.frame==='prep'){const y=state.tasks.find(x=>x.frame==='yoyu');if(y&&C[y.id]&&C[y.id].pe+1===c.ps){out.edges.push({from:y.id,fromSide:'end',to:id,toSide:'start',offset:1});stack.push([y.id,'end'])}}
+      else if(t.frame==='clean'&&t.startRule?.type==='rel'&&(t.startRule.refs||[]).some(e=>byId[e.ref])){for(const e of t.startRule.refs){if(!byId[e.ref])continue;const xi=blkRef(e.ref,id),X=C[xi];if(!X)continue;const off=+e.offset||0,v=(e.base==='start'?X.ps:X.pe)+off;if(v===c.ps)go(xi,e.base==='start'?'start':'end',{fromSide:e.base==='start'?'start':'end',to:id,toSide:'start',offset:off})}}
       else if(t.frame==='clean'){for(const x of state.tasks){if(x.frame==='clean'||(kids[x.id]||[]).length||hidUnder(x.id,null))continue;const xi=blkRef(x.id,id),X=C[xi];if(X&&X.pe+1===c.ps)go(xi,'end',{fromSide:'end',to:id,toSide:'start',offset:1})}}
       continue}
     if(c.back){for(const r of c.back){const H=C[r.h];if(!H)continue;const hd=r.key==='endRule'?H.pe:H.ps,v=snapB(addW(hd,-r.off,c.cal),c.cal);
@@ -2129,7 +2133,7 @@ function openDetail(id){
 <div class="g2"><label>${PB?'名称（下位工程。例：設置・撤去）':'名称（工種・種別・細別）'}<input id="d-name" value="${esc(t.name)}"></label><label>担当者<input id="d-who" list="dl-who" value="${esc(t.who)}"></label><label>工程区分（番号）<input id="d-proc" type="number" min="1" step="1" value="${procNum(t.proc)}"></label><label>備考<input id="d-note" value="${esc(t.note)}"></label></div>
 <div class="g2" style="margin-top:8px"><label>規格<input id="d-spec" value="${esc(t.spec)}"></label><label>数量<input id="d-qty" type="number" step="any" min="0" value="${esc(t.qty)}"></label><label>単位<input id="d-unit" value="${esc(t.unit)}"></label></div>
 ${P?`<p class="hint">親タスクの日付・日数・進捗度は子タスクから自動で集計されます（予定 ${fmt((visRange(t)||c).ps)} 〜 ${fmt((visRange(t)||c).pe)}、${(visRange(t)||c).dur}日（ランプを消した工程を除く）、${Math.round(c.prog)}%）。</p>`:`
-${t.frame?`<p class="hint" style="color:#b45309">${esc(FRAME[t.frame])}は日数だけの工程です。日数は工事情報の「${esc(FRAME[t.frame])}（日）」で決まり、雨休率・作業不能期間は使いません（左の表の暦日数を書き換えても変わります）。開始日は${t.frame==='yoyu'?'工期（自）':t.frame==='prep'?'余裕期間の翌日':'ほかの工程がすべて終わった翌日'}です。</p>`:''}
+${t.frame?`<p class="hint" style="color:#b45309">${esc(FRAME[t.frame])}は日数だけの工程です。日数は工事情報の「${esc(FRAME[t.frame])}（日）」で決まり、雨休率・作業不能期間は使いません（左の表の暦日数を書き換えても変わります）。開始日は${t.frame==='yoyu'?'工期（自）':t.frame==='prep'?'余裕期間の翌日':'関連付けがあればその工程に合わせた日、無ければほかの工程がすべて終わった翌日'}です。</p>`:''}
 <h3>アンカー</h3>
 <div class="rr"><label><input type="checkbox" id="d-pin"${t.pin?' checked':''}> この工程をアンカー（日程の基準）にする　開始日</label><input class="fld" type="date" id="d-pin-d" value="${iso(parse(t.pin)??c.ps)}"${t.pin?'':' disabled'}></div>
 <p class="hint">アンカーにした工程は、この開始日から動きません。関連付けでつながった工程は、アンカーより前の工程は逆算、後の工程は順算で、アンカーに合わせて決まります。下の「開始日の決め方」などは、アンカーを外したときに使います。</p>
