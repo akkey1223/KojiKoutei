@@ -1541,6 +1541,7 @@ function renderChart(){
   for(const L of state.links){
     if(L.kind==='plan'?!V.showPlanLinks:!V.showActLinks)continue;
     const ia=rowOf(L.from),ib=rowOf(L.to);if(ia==null||ib==null)continue;
+    if(ia===ib)continue;   /* 畳んで1本にまとめたバーの中どうしのパスは描かない */
     const a=C[L.from],b=C[L.to];if(!a||!b)continue;let ea,sb,ya,yb;
     const LH=L.kind==='plan'?linkHow(L):{how:'es'},how=LH.how;
     if(L.kind==='plan'){ea=how[0]==='s'?a.ps-1:a.pe;sb=how[1]==='e'?b.pe+1:b.ps;ya=LN(ia)+9.5;yb=LN(ib)+9.5}
@@ -1556,7 +1557,7 @@ function renderChart(){
   }
   /* クリティカルパスの線：関連付けの基準どおりの点から点へ（完了→開始、開始→開始、完了→完了、開始→完了） */
   if(V.showCrit!==false)for(const E of CP.edges){
-    const ia=rowOf(E.from),ib=rowOf(E.to);if(ia==null||ib==null)continue;const a=C[E.from],b=C[E.to];if(!a||!b)continue;
+    const ia=rowOf(E.from),ib=rowOf(E.to);if(ia==null||ib==null||ia===ib)continue;const a=C[E.from],b=C[E.to];if(!a||!b)continue;
     const xa=E.fromSide==='start'?X(a.ps):X(a.pe+1),xb=E.toSide==='start'?X(b.ps):X(b.pe+1),ya=LN(ia)+9.5,yb=LN(ib)+9.5,dv=Math.sign(yb-ya);
     const d=route(xa,ya,xb,yb,ib,E.toSide==='end');
     const sn={start:'開始日',end:'完了日'};
@@ -1573,7 +1574,7 @@ function renderChart(){
         for(const e of r.refs||[]){if(!byId[e.ref])continue;if(!(focus.has(t.id)||focus.has(e.ref)||e.ref===sel))continue;
           const o0=+e.offset||0,many=(r.refs||[]).length>1;
           info.push(`「${nm(t.id)}」の${kn} ← 「${nm(e.ref)}」の${e.base==='start'?'開始日':'完了日'} ${o0>=0?'+':''}${o0}日${many?(r.mode==='min'?'（複数のうち最も早い日）':'（複数のうち最も遅い日）'):''}`);
-          const ia=rowOf(e.ref),ib=rowOf(t.id);if(ia==null||ib==null)continue;
+          const ia=rowOf(e.ref),ib=rowOf(t.id);if(ia==null||ib==null||ia===ib)continue;
           if(V.showPlanLinks&&state.links.some(l=>l.kind==='plan'&&((l.from===e.ref&&l.to===t.id)||(l.from===t.id&&l.to===e.ref))))continue;
           const ca=C[e.ref],cb=C[t.id],xa=e.base==='start'?X(ca.ps):X(ca.pe+1),xb=k==='startRule'?X(cb.ps):k==='deadline'?X((cb.dl??cb.pe)+1):X(cb.pe+1),ya=LN(ia)+9.5,yb=LN(ib)+9.5;
           const dv=Math.sign(yb-ya),d=ia===ib?`M${xa} ${ya}L${xb} ${yb}`:`M${xa} ${ya+dv*6.5}V${yb}H${xb}`,o=+e.offset||0;
