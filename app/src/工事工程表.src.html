@@ -919,6 +919,8 @@ function rowHTML(r){
 const lockTip=(t,mine)=>mine?'':` title="${esc(t.who?`担当：${t.who}（${ME?'担当外のため閲覧のみ':'閲覧のみ'}）`:'担当者未設定（管理者だけが編集できます）')}"`;
 function cellsHTML(t,wbs,depth,si){
   const c=C[t.id],P=c.parent,mine=owns(t.id),RD=mine?'':' readonly';
+  /* 上位工程の日付・暦日数の表示は、ランプを消した工程（バーを隠した工程）を除いた期間にする（バーと同じ） */
+  const V=P?(visRange(t)||c):c;
   const di=(k,v)=>`<input type="date" data-k="${k}" value="${iso(v)}"${RD}>`;
   const ro=(v,cl='')=>`<div class="c ro ${cl}">${v}</div>`;
   const sRel=!P&&t.anchor!=='end'&&t.startRule?.type==='rel',eRel=!P&&t.anchor!=='start'&&t.endRule?.type==='rel';
@@ -934,10 +936,10 @@ function cellsHTML(t,wbs,depth,si){
 <div class="c"><input data-k="unit" value="${esc(t.unit)}"${RD}></div>
 ${P||t.frame?ro(''):t.durSrc==='buk'?`<div class="c auto" title="${esc('歩掛ごとの日当り施工量から計算（詳細設定の「歩掛」で変更）\n'+durText(t,c))}"><input type="number" value="${c.work>0&&+t.qty>0?f2(+t.qty/c.work):''}" readonly></div>`:`<div class="c${t.durSrc==='yield'?'':' auto'}"><input type="number" min="0" step="any" data-k="daily" value="${esc(t.daily)}"${RD} title="日当り施工量（数量÷日当り施工量で施工日数を計算）"></div>`}
 ${P||t.frame?ro(''):`<div class="c"><input type="number" min="1" data-k="parties" value="${esc(t.parties)}"${RD}></div>`}
-${t.frame?ro(''):P?(()=>{const L=leafIds(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0),B=subP(t)?baseWork(t):null,bad=B!=null&&Math.abs(w-B)>1e-9;return`<div class="c ro num sum${bad?' bad':''}" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日${B!=null?`\n「${t.name}」の施工日数（分ける前の数量から・端数切上げ）${B}日${bad?`\n差 ${f2(w-B)}日：下位工程の日数を調整してください`:'（一致）'}`:''}\n暦日数の欄は全体の期間（開始〜完了）`)}">${f2(w)}${B!=null?`/${B}`:''}</div>`})():`<div class="c${t.durSrc==='work'?' man':' auto'}" title="${esc((t.durSrc==='work'?'施工日数を直接入力しています（自動計算より優先）。'+(t.workMan&&t.workAuto?'空にすると自動計算に戻ります。':'')+'\n':'自動計算。数字を入れると直接入力になり、こちらが優先されます。\n')+durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}></div>`}
-${P?(t.collapsed?`<div class="c${+t.sumDur>0?' man':' auto'}" title="${esc(+t.sumDur>0?`暦日数を直接入力しています（畳んでいる間はこの日数で1つの工程として扱い、後ろの工程もこれに合わせます）。空にすると下の工程から計算します。\n下の工程から計算した暦日数 ${c.block?c.block.dur0:c.dur}日`:'下の工程から計算した暦日数。数字を入れると、畳んでいる間はこの日数で1つの工程として扱います（開くと下の工程が優先）')}"><input type="number" min="1" data-k="sumdur" value="${c.dur}"${RD}></div>`:+t.sumDur>0?`<div class="c ro num" title="${esc(`下の工程を表示しているので、下の工程から計算した暦日数です（直接入力の ${t.sumDur}日 は畳んだときに使います）`)}">${c.dur}<small style="color:#b45309"> (${t.sumDur})</small></div>`:ro(c.dur,'num')):`<div class="c${t.frame||t.durSrc==='fixed'||t.anchor==='both'?'':' auto'}" title="${esc(durText(t,c)+(c.offd>0?'\n'+offNote(c):''))}"><input type="number" min="1" data-k="dur" value="${c.dur}"${RD}></div>`}
-${P?ro(fmt(c.ps)):`<div class="c${c.pin?' pin':c.back?' rev':sRel?' rel':''}" title="${esc(sTip)}">${di('ps',c.ps)}</div>`}
-${P?ro(fmt(c.pe)):`<div class="c${c.back?' rev':eRel?' rel':''}${c.over?' over':''}" title="${esc(eTip+(c.dl!=null?'\n'+ruleText(t,'deadline')+(c.over?`\n→ ${c.over}日超過`:'\n→ 期限内'):''))}">${di('pe',c.pe)}</div>`}
+${t.frame?ro(''):P?(()=>{const L=visLeaves(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0),B=subP(t)?baseWork(t):null,bad=B!=null&&Math.abs(w-B)>1e-9;return`<div class="c ro num sum${bad?' bad':''}" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日${B!=null?`\n「${t.name}」の施工日数（分ける前の数量から・端数切上げ）${B}日${bad?`\n差 ${f2(w-B)}日：下位工程の日数を調整してください`:'（一致）'}`:''}\n暦日数の欄は全体の期間（開始〜完了）。ランプを消した工程は含めません`)}">${f2(w)}${B!=null?`/${B}`:''}</div>`})():`<div class="c${t.durSrc==='work'?' man':' auto'}" title="${esc((t.durSrc==='work'?'施工日数を直接入力しています（自動計算より優先）。'+(t.workMan&&t.workAuto?'空にすると自動計算に戻ります。':'')+'\n':'自動計算。数字を入れると直接入力になり、こちらが優先されます。\n')+durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}></div>`}
+${P?(t.collapsed?`<div class="c${+t.sumDur>0?' man':' auto'}" title="${esc(+t.sumDur>0?`暦日数を直接入力しています（畳んでいる間はこの日数で1つの工程として扱い、後ろの工程もこれに合わせます）。空にすると下の工程から計算します。\n下の工程から計算した暦日数 ${c.block?c.block.dur0:c.dur}日`:'下の工程から計算した暦日数。数字を入れると、畳んでいる間はこの日数で1つの工程として扱います（開くと下の工程が優先）')}"><input type="number" min="1" data-k="sumdur" value="${V.dur}"${RD}></div>`:+t.sumDur>0?`<div class="c ro num" title="${esc(`下の工程を表示しているので、下の工程から計算した暦日数です（直接入力の ${t.sumDur}日 は畳んだときに使います）`)}">${V.dur}<small style="color:#b45309"> (${t.sumDur})</small></div>`:ro(V.dur,'num')):`<div class="c${t.frame||t.durSrc==='fixed'||t.anchor==='both'?'':' auto'}" title="${esc(durText(t,c)+(c.offd>0?'\n'+offNote(c):''))}"><input type="number" min="1" data-k="dur" value="${c.dur}"${RD}></div>`}
+${P?ro(fmt(V.ps)):`<div class="c${c.pin?' pin':c.back?' rev':sRel?' rel':''}" title="${esc(sTip)}">${di('ps',c.ps)}</div>`}
+${P?ro(fmt(V.pe)):`<div class="c${c.back?' rev':eRel?' rel':''}${c.over?' over':''}" title="${esc(eTip+(c.dl!=null?'\n'+ruleText(t,'deadline')+(c.over?`\n→ ${c.over}日超過`:'\n→ 期限内'):''))}">${di('pe',c.pe)}</div>`}
 ${P?ro(fmt(c.as)):`<div class="c">${di('as',parse(t.as))}</div>`}
 ${P?ro(c.ae!=null?fmt(c.ae):''):`<div class="c">${di('ae',c.ae)}</div>`}
 ${P?ro(Math.round(c.prog)+'%','num'):`<div class="c"><input type="number" min="0" max="100" step="5" data-k="prog" value="${c.prog}"${RD}></div>`}
@@ -1491,7 +1493,7 @@ function csvText(){
   const q=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   const lines=[['No.','階層','名称','規格','数量','単位','日当り施工量','班数','施工日数','雨休率','雨休日数','暦日数','開始予定日','完了予定日','開始日','完了日','進捗度(%)','担当者','工程区分','備考'].join(',')];
   const depth=t=>{let d=0,p=t.parent;while(p&&d<99){d++;p=byId[p]?.parent}return d};
-  for(const t of FULL){const c=C[t.id];lines.push([WBS[t.id],depth(t)+1,t.name,t.spec,t.qty,t.unit,c.parent?'':t.daily,c.parent?'':t.parties,c.parent||c.work==null?'':f2(c.work),c.parent||c.work==null?'':c.rate,c.parent||c.rain==null?'':f2(c.rain),c.dur,fmt(c.ps),fmt(c.pe),fmt(c.as),c.ae!=null?fmt(c.ae):'',Math.round(c.prog),t.who,t.proc,t.note].map(q).join(','))}
+  for(const t of FULL){const c=C[t.id],V=c.parent?(visRange(t)||c):c;lines.push([WBS[t.id],depth(t)+1,t.name,t.spec,t.qty,t.unit,c.parent?'':t.daily,c.parent?'':t.parties,c.parent||c.work==null?'':f2(c.work),c.parent||c.work==null?'':c.rate,c.parent||c.rain==null?'':f2(c.rain),V.dur,fmt(V.ps),fmt(V.pe),fmt(c.as),c.ae!=null?fmt(c.ae):'',Math.round(c.prog),t.who,t.proc,t.note].map(q).join(','))}
   return '﻿'+lines.join('\r\n');
 }
 
@@ -2112,7 +2114,7 @@ function openDetail(id){
   openModal(`<h2>${esc(WBS[id])} タスクの詳細</h2>${perUI}
 <div class="g2"><label>${PB?'名称（下位工程。例：設置・撤去）':'名称（工種・種別・細別）'}<input id="d-name" value="${esc(t.name)}"></label><label>担当者<input id="d-who" list="dl-who" value="${esc(t.who)}"></label><label>工程区分（番号）<input id="d-proc" type="number" min="1" step="1" value="${procNum(t.proc)}"></label><label>備考<input id="d-note" value="${esc(t.note)}"></label></div>
 <div class="g2" style="margin-top:8px"><label>規格<input id="d-spec" value="${esc(t.spec)}"></label><label>数量<input id="d-qty" type="number" step="any" min="0" value="${esc(t.qty)}"></label><label>単位<input id="d-unit" value="${esc(t.unit)}"></label></div>
-${P?`<p class="hint">親タスクの日付・日数・進捗度は子タスクから自動で集計されます（予定 ${fmt(c.ps)} 〜 ${fmt(c.pe)}、${c.dur}日、${Math.round(c.prog)}%）。</p>`:`
+${P?`<p class="hint">親タスクの日付・日数・進捗度は子タスクから自動で集計されます（予定 ${fmt((visRange(t)||c).ps)} 〜 ${fmt((visRange(t)||c).pe)}、${(visRange(t)||c).dur}日（ランプを消した工程を除く）、${Math.round(c.prog)}%）。</p>`:`
 ${t.frame?`<p class="hint" style="color:#b45309">${esc(FRAME[t.frame])}は日数だけの工程です。日数は工事情報の「${esc(FRAME[t.frame])}（日）」で決まり、雨休率・作業不能期間は使いません（左の表の暦日数を書き換えても変わります）。開始日は${t.frame==='yoyu'?'工期（自）':t.frame==='prep'?'余裕期間の翌日':'ほかの工程がすべて終わった翌日'}です。</p>`:''}
 <h3>アンカー</h3>
 <div class="rr"><label><input type="checkbox" id="d-pin"${t.pin?' checked':''}> この工程をアンカー（日程の基準）にする　開始日</label><input class="fld" type="date" id="d-pin-d" value="${iso(parse(t.pin)??c.ps)}"${t.pin?'':' disabled'}></div>
