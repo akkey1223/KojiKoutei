@@ -125,6 +125,8 @@ svg text{font-family:inherit}
 .kki{stroke:#d62828;stroke-width:1.5;stroke-dasharray:6 3}
 .kkt{font-size:11px;font-weight:700;fill:#d62828;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
 .c.auto input{color:var(--mut)}
+.c.man input{background:#fff1b8;color:#7a3e00;font-weight:600}
+.c.man input:focus{background:#fff1b8}
 .c.calc{color:var(--ink)}
 .buk{font-size:12px}.buk td{border-top:1px solid var(--line2);padding:3px 4px;vertical-align:top}
 .rl{stroke:var(--line2)}
@@ -1403,7 +1405,7 @@ function cellsHTML(t,wbs,depth,si){
 <div class="c"><input data-k="unit" value="${esc(t.unit)}"${RD}></div>
 ${P||t.frame?ro(''):t.durSrc==='buk'?`<div class="c auto" title="${esc('歩掛ごとの日当り施工量から計算（詳細設定の「歩掛」で変更）\n'+durText(t,c))}"><input type="number" value="${c.work>0&&+t.qty>0?f2(+t.qty/c.work):''}" readonly></div>`:`<div class="c${t.durSrc==='yield'?'':' auto'}"><input type="number" min="0" step="any" data-k="daily" value="${esc(t.daily)}"${RD} title="日当り施工量（数量÷日当り施工量で施工日数を計算）"></div>`}
 ${P||t.frame?ro(''):`<div class="c"><input type="number" min="1" data-k="parties" value="${esc(t.parties)}"${RD}></div>`}
-${t.frame?ro(''):P?(()=>{const L=leafIds(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0),B=subP(t)?baseWork(t):null,bad=B!=null&&Math.abs(w-B)>1e-9;return`<div class="c ro num sum${bad?' bad':''}" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日${B!=null?`\n「${t.name}」の施工日数（分ける前の数量から・端数切上げ）${B}日${bad?`\n差 ${f2(w-B)}日：下位工程の日数を調整してください`:'（一致）'}`:''}\n暦日数の欄は全体の期間（開始〜完了）`)}">${f2(w)}${B!=null?`/${B}`:''}</div>`})():`<div class="c${t.durSrc==='work'?'':' auto'}" title="${esc(durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}${c.src==='yield'||c.src==='buk'?' readonly':''}></div>`}
+${t.frame?ro(''):P?(()=>{const L=leafIds(t.id).map(x=>C[x]).filter(x=>x&&x.work!=null);if(!L.length)return ro('');const w=L.reduce((a,x)=>a+x.work,0),d=L.reduce((a,x)=>a+x.dur,0),B=subP(t)?baseWork(t):null,bad=B!=null&&Math.abs(w-B)>1e-9;return`<div class="c ro num sum${bad?' bad':''}" title="${esc(`下位の工程の合計（${L.length}件）\n施工日数 ${f2(w)}日、暦日数の合計 ${d}日${B!=null?`\n「${t.name}」の施工日数（分ける前の数量から・端数切上げ）${B}日${bad?`\n差 ${f2(w-B)}日：下位工程の日数を調整してください`:'（一致）'}`:''}\n暦日数の欄は全体の期間（開始〜完了）`)}">${f2(w)}${B!=null?`/${B}`:''}</div>`})():`<div class="c${t.durSrc==='work'?' man':' auto'}" title="${esc((t.durSrc==='work'?'施工日数を直接入力しています（自動計算より優先）。'+(t.workMan&&t.workAuto?'空にすると自動計算に戻ります。':'')+'\n':'自動計算。数字を入れると直接入力になり、こちらが優先されます。\n')+durText(t,c))}"><input type="number" min="0" step="any" data-k="work" value="${c.work!=null?f2(c.work):''}"${RD}></div>`}
 ${P?ro(c.dur,'num'):`<div class="c${t.frame||t.durSrc==='fixed'||t.anchor==='both'?'':' auto'}" title="${esc(durText(t,c)+(c.offd>0?'\n'+offNote(c):''))}"><input type="number" min="1" data-k="dur" value="${c.dur}"${RD}></div>`}
 ${P?ro(fmt(c.ps)):`<div class="c${c.pin?' pin':c.back?' rev':sRel?' rel':''}" title="${esc(sTip)}">${di('ps',c.ps)}</div>`}
 ${P?ro(fmt(c.pe)):`<div class="c${c.back?' rev':eRel?' rel':''}${c.over?' over':''}" title="${esc(eTip+(c.dl!=null?'\n'+ruleText(t,'deadline')+(c.over?`\n→ ${c.over}日超過`:'\n→ 期限内'):''))}">${di('pe',c.pe)}</div>`}
@@ -2005,8 +2007,10 @@ function editCell(id,k,v){
     case'as':t.as=v;if(!v)t.ae='';break;
     case'ae':t.ae=v;if(v&&!t.as)t.as=v;if(v&&(+t.prog||0)<100)t.prog=100;break;
     case'dur':{const d=Math.max(1,Math.round(+v||1));if(t.frame){state.settings.koji[t.frame]=d;break}if(t.anchor==='both')applyPlan(t,c.ps,addW(c.ps,d-1,c.cal));else{t.dur=d;t.durSrc='fixed'}break}
-    case'work':{const w=+v;if(w>0){t.work=Math.round(w*100)/100;t.durSrc='work'}break}
-    case'qty':case'daily':{t[k]=v===''?'':+v;if(+t.qty>0&&+t.daily>0&&!(kids[id]||[]).length)t.durSrc='yield';break}
+    /* 施工日数の直接入力：自動計算（数量÷日当り・歩掛）より優先。空にすると元の自動計算に戻す */
+    case'work':{if(String(v).trim()===''){if(t.workMan){t.durSrc=t.workAuto||(+t.qty>0&&+t.daily>0?'yield':'work');delete t.workMan;delete t.workAuto}break}
+      const w=+v;if(w>0){if(!t.workMan){t.workAuto=t.durSrc==='yield'||t.durSrc==='buk'?t.durSrc:(+t.qty>0&&+t.daily>0?'yield':'');t.workMan=true}t.work=Math.round(w*100)/100;t.durSrc='work'}break}
+    case'qty':case'daily':{t[k]=v===''?'':+v;if(+t.qty>0&&+t.daily>0&&!(kids[id]||[]).length){if(t.workMan){if(!t.workAuto)t.workAuto='yield'}else t.durSrc='yield'}break}
     case'parties':t.parties=Math.max(1,Math.round(+v||1));break
     case'prog':t.prog=clamp(Math.round(+v||0),0,100);break;
     case'proc':setProc(t,v);break;
@@ -2616,7 +2620,7 @@ ${lks.length?`<ul class="lst">${lks.map(l=>`<li><span>${l.kind==='plan'?'予定'
       if(!sR)sR=t.startRule&&t.startRule.type?t.startRule:{type:'fixed',date:iso(c.ps)};
       if(!eR)eR=t.endRule&&t.endRule.type&&(t.endRule.date||t.endRule.refs)?t.endRule:{type:'fixed',date:iso(c.pe)};}
     mutate(()=>{t.name=g('name').value;t.spec=g('spec').value;t.qty=g('qty').value===''?'':+g('qty').value;t.unit=g('unit').value;if(isAdmin())t.who=g('who').value;setProc(t,g('proc').value);t.note=g('note').value;
-      if(!P){t.anchor=anc;t.startRule=sR;if(pin)t.pin=pinD||iso(c.ps);else delete t.pin;t.endRule=eR;t.deadline=dR;t.durSrc=dsrc();if(PB){t.bukUse=bk.map(b=>!!b.use);t.buk=[];PB.buk=bk.map((b,i)=>Object.assign({},b,{use:!!((PB.buk||[])[i]||{}).use}))}else t.buk=bk;t.daily=g('daily').value===''?'':+g('daily').value;if(+g('work').value>0)t.work=Math.round(+g('work').value*100)/100;t.parties=Math.max(1,Math.round(+g('pt').value||1));t.rainRate=g('rate').value===''?'':+g('rate').value;if(anc!=='both'&&t.durSrc==='fixed')t.dur=Math.max(1,Math.round(+g('dur').value||1));t.restricted=g('rst').checked;
+      if(!P){t.anchor=anc;t.startRule=sR;if(pin)t.pin=pinD||iso(c.ps);else delete t.pin;t.endRule=eR;t.deadline=dR;t.durSrc=dsrc();if(t.durSrc!=='work'){delete t.workMan;delete t.workAuto}if(PB){t.bukUse=bk.map(b=>!!b.use);t.buk=[];PB.buk=bk.map((b,i)=>Object.assign({},b,{use:!!((PB.buk||[])[i]||{}).use}))}else t.buk=bk;t.daily=g('daily').value===''?'':+g('daily').value;if(+g('work').value>0)t.work=Math.round(+g('work').value*100)/100;t.parties=Math.max(1,Math.round(+g('pt').value||1));t.rainRate=g('rate').value===''?'':+g('rate').value;if(anc!=='both'&&t.durSrc==='fixed')t.dur=Math.max(1,Math.round(+g('dur').value||1));t.restricted=g('rst').checked;
         if(g('gon')){const on=g('gon').checked,auto=GUARD_RE.test(t.name||''),n=g('gn').value,nt=g('gnote').value.trim();const G={};if(on!==auto)G.on=on;if(n!=='')G.n=Math.max(0,Math.round(+n));if(nt)G.note=nt;if(Object.keys(G).length)t.guard=G;else delete t.guard}
         if(g('rrole')){const r=g('rrole').value,m=g('rmat').value.trim();if(r||m)t.rent=Object.assign(r?{role:r}:{},m?{mat:m}:{});else delete t.rent;delete t.rental}t.as=g('as').value;t.ae=t.as?g('ae').value:'';t.prog=clamp(Math.round(+g('prog').value||0),0,100)}
       t.cPlan=g('cp').value;t.cAct=g('ca').value;
