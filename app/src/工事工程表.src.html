@@ -1214,10 +1214,12 @@ for(const b of document.querySelectorAll('[data-ic]')){const d=ICONS[b.dataset.i
    ・用紙の向きは 自動／横／縦。自動は、行の高さと日の幅が無理なく取れる方を選ぶ */
 const PR={o:'auto',note:true,step:10};
 const wareki=n=>{const[y,m,d]=ymd(n);return y>=2019?`令和${y-2018===1?'元':y-2018}年${m}月${d}日`:`${y}年${m}月${d}日`};
+/* 印刷の期間：バーを描く行だけで決める（ランプを消した行とその下の行は描かないので数えない。上位工程は見えている下の工程の期間） */
+function printSpan(rows){let d0=Infinity,d1=-Infinity;for(const r of rows){if(hidUnder(r.t.id,null))continue;const c=visRange(r.t);if(c&&c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}return[d0,d1]}
 function printPlan(orient){
   const K=state.settings.koji,S=state.settings,k0=parse(K.from),k1=parse(K.to);
   const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
-  let d0=Infinity,d1=-Infinity;for(const r of rows){const c=C[r.t.id];if(c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}
+  let[d0,d1]=printSpan(rows);
   if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
   const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
   const noteH=PR.note&&(G.length||Rr.length)?14+6*(G.length+1)+(Rr.length?10+6*(Rr.length+1):0):0;
@@ -1230,7 +1232,7 @@ function printPlan(orient){
 function printSVG(orient){
   const L=printPlan(orient),K=state.settings.koji,S=state.settings,V=state.view,k0=parse(K.from),k1=parse(K.to);
   const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
-  let d0=Infinity,d1=-Infinity;for(const r of rows){const c=C[r.t.id];if(c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}
+  let[d0,d1]=printSpan(rows);
   if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
   const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
   const{W,H,m,cw,head,leg,rh}=L,dw=L.dw,x0=m+cw,y0=m+head,cy=y0+rows.length*rh,X2=n=>x0+(n-d0)*dw;
@@ -1266,7 +1268,7 @@ function printSVG(orient){
     const tx=d<=1?m+1+d*2:m+cw*.36+1+(d-2)*2,mx=d<=1?cw*.36-2-d*2:cw*.64-2-(d-2)*2;
     const ew=[...name].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* 欄に収まらないときだけ横に縮める */
     g+=T(tx,y+rh/2+fs*.35,name,`font-size="${fs}"${d===0?' font-weight="700"':''}${ew>mx?` textLength="${mx.toFixed(2)}" lengthAdjust="spacingAndGlyphs"`:''}`);
-    if(t.hideBar)return;const c=visRange(t);if(!c||c.ps==null)return;
+    if(hidUnder(t.id,null))return;const c=visRange(t);if(!c||c.ps==null)return;
     const bar=(id,lab,col,yy,h)=>{const q=C[id],a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${yy}" width="${Math.max(.4,b-a)}" height="${h}" fill="${col}" stroke="#333" stroke-width=".08"/>`;
       if(lab){g+=T((a+b)/2,yy-.6,`${byId[id].name}　${q.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`);g+=T(a-.5,yy+h*.8,String(num(q.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,yy+h*.8,String(num(q.pe+1)),`font-size="${f2s}" fill="#334"`)}};
     const bh=Math.min(3.2,rh*.36),by=y+rh*.55;
