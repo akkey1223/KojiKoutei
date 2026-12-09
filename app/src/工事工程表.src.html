@@ -808,6 +808,15 @@ function sanitize(){
     if(keep.length!==(r.refs||[]).length){if(keep.length)r.refs=keep;else{const c=C[t.id];t[k]={type:'fixed',date:iso(c?(k==='startRule'?c.ps:c.pe):todayN)}}}}
 }
 /* 親のバーは子のバーの水平投影。親につながるパス・関連付けは子に渡す */
+/* ランプを消した工程は、上位工程から見ても無いものとして扱う（その下の工程も含む） */
+function visLeaves(id){const out=[];const w=x=>{const ch=kids[x]||[];if(!ch.length)out.push(x);else ch.forEach(c=>{if(!c.hideBar)w(c.id)})};w(id);return out.filter(l=>C[l]&&C[l].ps!=null)}
+/* 上位工程のバーに使う期間：見えている下の工程だけで作る。見えるものが無ければ null */
+function visRange(t){const c=C[t.id];if(!c||!c.parent)return c;const ls=visLeaves(t.id);if(!ls.length)return null;
+  if(ls.length===leafIds(t.id).length||c.block)return c;
+  const q=ls.map(l=>C[l]),ps=Math.min(...q.map(x=>x.ps)),pe=Math.max(...q.map(x=>x.pe));
+  return Object.assign({},c,{ps,pe,dur:span(ps,pe,c.cal),segs:mergeSegs(q.flatMap(x=>x.segs||[[x.ps,x.pe]]),c.cal)})}
+/* ランプを消した工程（またはその下）か：行の工程 rid から id までのどこかが消えていれば true */
+function hidUnder(id,rid){let x=byId[id];while(x){if(x.hideBar)return true;if(x.id===rid)break;x=byId[x.parent]}return false}
 function leafIds(id){const out=[];const w=x=>{const ch=kids[x]||[];if(!ch.length)out.push(x);else ch.forEach(c=>w(c.id))};w(id);return out}
 function innerEdges(id){
   const L=leafIds(id),S=new Set(L),E=[];
@@ -1043,12 +1052,12 @@ function renderChart(){
     pick(t,c,top);
   };
   ROWS.forEach((r,i)=>{
-    const t=r.t,c=C[t.id],top=r.lane,x1=X(c.ps),x2=X(c.pe+1);
-    if(t.hideBar)return;   /* ランプを消した行はバーを描かない */
+    const t=r.t;if(t.hideBar)return;   /* ランプを消した行はバーを描かない */
+    const c=visRange(t);if(!c)return;const top=r.lane,x1=X(c.ps),x2=X(c.pe+1);
     if(!c.parent){leafBar(t,top,false);return}
     if(t.collapsed&&!t.grp){
       /* 畳んだ行は、下の工程の期間を重ねてつないだ1本のバーにする（重なり・隣り合う区間は1本に、間が空く所だけ分かれる） */
-      const ls=leafIds(t.id).filter(l=>C[l]&&C[l].ps!=null&&!byId[l].hideBar);if(!ls.length)return;const cp=t.cPlan||(byId[ls[0]]||{}).cPlan||S.colors.plan,ca=t.cAct||S.colors.act,tip=tipOf(t,c);
+      const ls=visLeaves(t.id);if(!ls.length)return;const cp=t.cPlan||(byId[ls[0]]||{}).cPlan||S.colors.plan,ca=t.cAct||S.colors.act,tip=tipOf(t,c);
       const un=get=>{const iv=ls.map(get).filter(Boolean).sort((a,b)=>a[0]-b[0]),u=[];for(const v of iv){const w=u[u.length-1];if(w&&v[0]<=w[1]+1)w[1]=Math.max(w[1],v[1]);else u.push(v.slice())}return u};
       const UP=c.block?[[c.ps,c.pe]]:un(l=>[C[l].ps,C[l].pe]),UA=un(l=>C[l].as!=null?[C[l].as,C[l].aeDraw]:null),crit=V.showCrit!==false&&ls.some(l=>CP.bars.has(l));
       fg+=`<g data-part="plan" data-lid="${t.id}"><title>${tip}</title>${UP.map(([a,b])=>`<rect class="pb" x="${X(a)}" y="${top+3}" width="${X(b+1)-X(a)}" height="${HALF-5}" rx="3" fill="${cp}" stroke="${edgeC(cp)}" stroke-width="1"/>`).join('')}</g>`;
@@ -1074,7 +1083,7 @@ function renderChart(){
   });
   const rowOf=id=>LROW[id]!=null?LROW[id]:RI[visId(id)];
   /* バーを隠した工程（その工程か、表示している行）につながる線は描かない */
-  const hid=id=>{if(byId[id]&&byId[id].hideBar)return true;const i=rowOf(id);return i!=null&&!!ROWS[i].t.hideBar};
+  const hid=id=>{const i=rowOf(id);return hidUnder(id,i!=null?ROWS[i].t.id:null)};
   for(const L of state.links){
     if(L.kind==='plan'?!V.showPlanLinks:!V.showActLinks)continue;
     const ia=rowOf(L.from),ib=rowOf(L.to);if(ia==null||ib==null)continue;
@@ -1247,12 +1256,12 @@ function printSVG(orient){
     const tx=d<=1?m+1+d*2:m+cw*.36+1+(d-2)*2,mx=d<=1?cw*.36-2-d*2:cw*.64-2-(d-2)*2;
     const ew=[...name].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* 欄に収まらないときだけ横に縮める */
     g+=T(tx,y+rh/2+fs*.35,name,`font-size="${fs}"${d===0?' font-weight="700"':''}${ew>mx?` textLength="${mx.toFixed(2)}" lengthAdjust="spacingAndGlyphs"`:''}`);
-    const c=C[t.id];if(!c||c.ps==null||t.hideBar)return;
+    if(t.hideBar)return;const c=visRange(t);if(!c||c.ps==null)return;
     const bar=(id,lab,col,yy,h)=>{const q=C[id],a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${yy}" width="${Math.max(.4,b-a)}" height="${h}" fill="${col}" stroke="#333" stroke-width=".08"/>`;
       if(lab){g+=T((a+b)/2,yy-.6,`${byId[id].name}　${q.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`);g+=T(a-.5,yy+h*.8,String(num(q.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,yy+h*.8,String(num(q.pe+1)),`font-size="${f2s}" fill="#334"`)}};
     const bh=Math.min(3.2,rh*.36),by=y+rh*.55;
     if(!P)bar(t.id,true,t.cPlan||S.colors.plan,by,bh);
-    else if(t.collapsed){const ls=leafIds(t.id).filter(l=>!byId[l].hideBar);if(!ls.length)return;
+    else if(t.collapsed){const ls=visLeaves(t.id);if(!ls.length)return;
       if(c.block)bar(t.id,true,t.cPlan||byId[ls[0]].cPlan||S.colors.plan,by,bh);
       else if(ls.length===1)bar(ls[0],true,byId[ls[0]].cPlan||S.colors.plan,by,bh);
       else{for(const l of ls){const q=C[l];if(!q||q.ps==null)continue;const a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${by}" width="${Math.max(.4,b-a)}" height="${bh}" fill="${byId[l].cPlan||S.colors.plan}"/>`}
@@ -1263,7 +1272,7 @@ function printSVG(orient){
   });
   /* 予定パス：前の工程の完了 → 後の工程の開始（線の点は画面と同じ） */
   if(V.showPlanLinks){const bh=Math.min(3.2,rh*.36);
-    const hidP=id=>{if(byId[id]&&byId[id].hideBar)return true;const i=rowOf(id);return i!=null&&!!rows[i].t.hideBar};
+    const hidP=id=>{const i=rowOf(id);return hidUnder(id,i!=null?rows[i].t.id:null)};
     for(const l of state.links){if(l.kind!=='plan')continue;const ia=rowOf(l.from),ib=rowOf(l.to);if(ia==null||ib==null||ia===ib||hidP(l.from)||hidP(l.to))continue;
       const a=C[blkRef(l.from,l.to)],b=C[blkRef(l.to,l.from)];if(!a||!b)continue;const how=l.how||'es',xa=how[0]==='s'?X2(a.ps):X2(a.pe+1),xb=how[1]==='e'?X2(b.pe+1):X2(b.ps);
       const ya=y0+ia*rh+rh*.55+bh/2,yb=y0+ib*rh+rh*.55+(ib>ia?0:bh),col=S.colors.linkPlan;
@@ -1906,10 +1915,10 @@ const pt=e=>{const r=csvg.getBoundingClientRect();return{x:e.clientX-r.left,y:e.
 function hit(p,tg){
   if(p.y<0||p.y>=TOTH)return null;const ri=rowAt(p.y),row=ROWS[ri];if(!row)return null;
   const half=(p.y-row.lane)<HALF?'plan':'act';let t=row.t,c=C[t.id];
-  if(t.hideBar)return{t,c,half,type:null};
-  if(t.collapsed&&(kids[t.id]||[]).length){const on=leafIds(t.id).filter(l=>!byId[l].hideBar).some(l=>{const x=C[l],s0=half==='plan'?x.ps:x.as,e0=half==='plan'?x.pe:x.aeDraw;return s0!=null&&p.x>=X(s0)-3&&p.x<=X(e0+1)+3});
+  if(t.hideBar||!visRange(t))return{t,c,half,type:null};
+  if(t.collapsed&&(kids[t.id]||[]).length){const on=visLeaves(t.id).some(l=>{const x=C[l],s0=half==='plan'?x.ps:x.as,e0=half==='plan'?x.pe:x.aeDraw;return s0!=null&&p.x>=X(s0)-3&&p.x<=X(e0+1)+3});
     return{t,c,half,type:on?'move':null}}
-  const s=half==='plan'?c.ps:c.as,e=half==='plan'?c.pe:c.aeDraw;const res={t,c,half,type:null};
+  const v=visRange(t)||c,s=half==='plan'?v.ps:c.as,e=half==='plan'?v.pe:c.aeDraw;const res={t,c,half,type:null};
   if(s==null)return res;
   const x1=X(s),x2=X(e+1);
   if(p.x>=x1-3&&p.x<=x2+3){res.type='move';if(!c.parent){const ed=Math.min(7,(x2-x1)/3);if(p.x-x1<ed)res.type='l';else if(x2-p.x<ed)res.type='r'}}
