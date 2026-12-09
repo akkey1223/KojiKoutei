@@ -169,6 +169,12 @@ svg text{font-family:inherit}
 #foot tr[data-go]:hover td{background:var(--sel)}
 #foot tr.tot td{font-weight:700;background:var(--field)}
 #foot .warn{color:#c0392b}
+#printv{display:none}
+@media print{body>*:not(#printv){display:none!important}#printv{display:block!important}body{overflow:visible;display:block;background:#fff}#printv svg{display:block}}
+.pv{display:flex;gap:14px;align-items:flex-start}
+.pv .pvo{flex:none;width:250px;display:flex;flex-direction:column;gap:8px}
+.pv .pvp{flex:1;overflow:auto;max-height:70vh;background:#e9ecef;padding:10px;text-align:center}
+.pv .pvp svg{background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.25);max-width:100%;height:auto}
 #relinfo{display:none;position:absolute;right:16px;bottom:14px;z-index:5;max-width:min(460px,70%);background:var(--bg);border:1px dashed #8a929c;border-radius:6px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);pointer-events:none}
 #relinfo ul{margin:4px 0;padding-left:16px}
 #relinfo small{color:var(--mut)}
@@ -290,6 +296,7 @@ table.ut td{border-top:1px solid var(--line2)}
       <button class="btn" id="b-proj" data-ic="list" title="工事の一覧・切り替え"><span class="lb">工事一覧</span></button>
       <button class="btn adm" id="b-imp" data-ic="import" title="積算の入力データリスト（PDF）から工程表のベースを作ります"><span class="lb">入力データリスト取込</span></button>
       <button class="btn" id="b-io" data-ic="io" title="XML・JSON・CSV などの書き出しと読み込み"><span class="lb">書き出し・読み込み</span></button>
+      <button class="btn" id="b-print" data-ic="print" title="A3の工程表を印刷します（印刷の画面で「PDFに保存」を選ぶとPDFにできます）"><span class="lb">印刷</span></button>
     </div><div class="rc">ファイル</div></div>
     <div class="rg ed"><div class="rb">
       <button class="btn" id="b-add" data-ic="add" title="選んでいる工程の下に、同じ階層の工程を追加"><span class="lb">追加</span></button>
@@ -360,6 +367,7 @@ table.ut td{border-top:1px solid var(--line2)}
   <div id="right"><div id="rhead"><svg id="hsvg"></svg></div><div id="rbody"><svg id="csvg"></svg></div><div id="pathbar"></div><div id="relinfo"></div></div>
 </main>
 <div id="foot"><div class="fh"><button class="btn" id="b-foot" title="一番下の欄を畳む／開く">▾</button><b>集計</b><span>交通誘導員の人数と仮設材の賃料期間（行を押すとその工程へ移ります。対象・人数・仮設材の設置／撤去は各工程の詳細設定で指定します。仮設材は工程名の「設置」「撤去」などから自動で拾い、予定パス（無ければ関連付け）の接続で組にします）</span></div><div class="fb" id="footb"></div></div>
+<div id="printv"></div>
 <div id="gate"><div id="gbox"></div></div>
 <div id="tip"></div>
 <div id="toast"></div>
@@ -1134,10 +1142,131 @@ const ICONS={
   info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 11v5 M12 7.5v.5',
   calendar:'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4 M9 13l6 5 M15 13l-6 5',
   users:'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M3 20c0-3 3-5 6-5s6 2 6 5 M16 5a3 3 0 0 1 0 6 M21 20c0-2.5-1.5-4.5-4-5',
-  logout:'M15 4h4v16h-4 M10 8l-4 4 4 4 M6 12h10'};
+  logout:'M15 4h4v16h-4 M10 8l-4 4 4 4 M6 12h10',
+  print:'M7 9V3h10v6 M7 17H4v-7h16v7h-3 M7 14h10v7H7z'};
 function setLbl(sel,t){const b=$(sel);if(!b)return;const l=b.querySelector('.lb');if(l)l.textContent=t;else b.textContent=t;if(b.dataset.ic&&!b.dataset.tt)b.title=t}
 for(const b of document.querySelectorAll('[data-ic]')){const d=ICONS[b.dataset.ic];if(d)b.insertAdjacentHTML('afterbegin',`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`);
   if(b.title)b.dataset.tt='1';else b.title=b.querySelector('.lb')?.textContent||''}
+
+/* ---------- 印刷（A3 1枚の工程表） ----------
+   ・行は画面のアウトラインどおり（畳んだ行は1行にまとめ、下の工程のバーをその行に描く）
+   ・左に 工種（工事区分・工種）／種別（種別より下）の欄、右にバーとパス（予定パス）、作業不能期間の網掛け、工期終了線
+   ・下に凡例と特記事項（交通誘導警備員・仮設材の賃料期間）
+   ・用紙の向きは 自動／横／縦。自動は、行の高さと日の幅が無理なく取れる方を選ぶ */
+const PR={o:'auto',note:true,step:10};
+const wareki=n=>{const[y,m,d]=ymd(n);return y>=2019?`令和${y-2018===1?'元':y-2018}年${m}月${d}日`:`${y}年${m}月${d}日`};
+function printPlan(orient){
+  const K=state.settings.koji,S=state.settings,k0=parse(K.from),k1=parse(K.to);
+  const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
+  let d0=Infinity,d1=-Infinity;for(const r of rows){const c=C[r.t.id];if(c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}
+  if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
+  const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
+  const noteH=PR.note&&(G.length||Rr.length)?14+6*(G.length+1)+(Rr.length?10+6*(Rr.length+1):0):0;
+  const fit=o=>{const W=o==='land'?420:297,H=o==='land'?297:420,m=8,cw=78,head=26,leg=9;
+    const ch=H-2*m-head-leg-noteH,rh=ch/Math.max(rows.length,1),dw=(W-2*m-cw)/(d1-d0);return{W,H,m,cw,head,leg,ch,rh,dw,o}};
+  if(orient==='land'||orient==='port')return fit(orient);
+  const sc=f=>Math.min(f.rh/7,f.dw*PR.step/9);   /* 行の高さ7mm・10日で9mm を目安に、足りない方で比べる */
+  const a=fit('land'),b=fit('port');return sc(b)>sc(a)*1.08?b:a;
+}
+function printSVG(orient){
+  const L=printPlan(orient),K=state.settings.koji,S=state.settings,V=state.view,k0=parse(K.from),k1=parse(K.to);
+  const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
+  let d0=Infinity,d1=-Infinity;for(const r of rows){const c=C[r.t.id];if(c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}
+  if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
+  const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
+  const{W,H,m,cw,head,leg,rh}=L,dw=L.dw,x0=m+cw,y0=m+head,cy=y0+rows.length*rh,X2=n=>x0+(n-d0)*dw;
+  const fs=Math.max(1.8,Math.min(3.2,rh*.42)),f2s=Math.max(1.6,Math.min(2.6,rh*.34)),num=n=>n-(k0??d0);
+  const T=(x,y,t,o='')=>`<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" ${o}>${esc(t)}</text>`;
+  let g='';
+  /* 表題・工期 */
+  const days=k0!=null&&k1!=null?k1-k0+1:null;
+  g+=T(W/2,m+6,`${state.title||'工事'}　工程表`,'font-size="6" font-weight="700" text-anchor="middle" letter-spacing="1"');
+  g+=`<line x1="${W/2-60}" x2="${W/2+60}" y1="${m+7.6}" y2="${m+7.6}" stroke="#000" stroke-width=".3"/>`;
+  if(k0!=null)g+=T(W-m,m+3,`工期：${wareki(k0)} 〜 ${k1!=null?wareki(k1):''}まで`,'font-size="2.8" text-anchor="end"');
+  if(days)g+=T(W-m,m+7,`全工期日数：${days}日間`,'font-size="2.8" text-anchor="end"');
+  /* 作業不能期間の網掛け・枠 */
+  const top=m+10,hh=head-10;
+  for(let d=d0;d<d1;){const i=offIdx(d);if(i>=0){let e=d;while(e+1<d1&&offIdx(e+1)===i)e++;const p=S.periods[i];
+      g+=`<rect x="${X2(d)}" y="${y0}" width="${(e-d+1)*dw}" height="${rows.length*rh}" fill="${offColor(p,i)}" fill-opacity=".35"/>`;
+      g+=T((X2(d)+X2(e+1))/2,y0+Math.min(rows.length*rh/2,40),`${p.name||'作業不能期間'}　${md(d)} 〜 ${md(e)}`,'font-size="3" text-anchor="middle" fill="#1d3557"');d=e+1}else d++}
+  /* 目盛り：月と、工期始からの日数（${PR.step}日ごと） */
+  g+=`<rect x="${m}" y="${top}" width="${W-2*m}" height="${hh}" fill="none" stroke="#000" stroke-width=".3"/>`;
+  g+=T(m+cw*.18,top+hh-2,'工　種','font-size="3" text-anchor="middle"')+T(m+cw*.36+cw*.64/2,top+hh-2,'種　別','font-size="3" text-anchor="middle"');
+  g+=`<line x1="${m+cw*.36}" x2="${m+cw*.36}" y1="${top+hh/2}" y2="${cy}" stroke="#000" stroke-width=".2"/><line x1="${x0}" x2="${x0}" y1="${top}" y2="${cy}" stroke="#000" stroke-width=".3"/>`;
+  g+=`<line x1="${m}" x2="${x0}" y1="${top+hh/2}" y2="${top+hh/2}" stroke="#000" stroke-width=".2"/>`;
+  g+=T(m+cw/2,top+hh/2-2,`1コマ＝${PR.step}日`,'font-size="2.4" text-anchor="middle" fill="#c00"');
+  for(let d=d0;d<=d1;d+=PR.step){const x=X2(d);g+=`<line x1="${x}" x2="${x}" y1="${top}" y2="${cy}" stroke="#999" stroke-width=".12"/>`;
+    if(d<d1){g+=T(x+.6,top+3,md(d),'font-size="2.1"');g+=T(x+.6,top+hh/2+3,String(num(d)),'font-size="2.1"')}}
+  g+=`<line x1="${x0}" x2="${W-m}" y1="${top+hh/2}" y2="${top+hh/2}" stroke="#000" stroke-width=".2"/>`;
+  /* 行 */
+  const RI={},LR={};rows.forEach((r,i)=>{RI[r.t.id]=i;if(r.t.collapsed)for(const l of leafIds(r.t.id))LR[l]=i;else if(!(kids[r.t.id]||[]).length)LR[r.t.id]=i});
+  const rowOf=id=>LR[id]!=null?LR[id]:RI[id];
+  rows.forEach((r,i)=>{const t=r.t,y=y0+i*rh,d=r.depth,P=(kids[t.id]||[]).length;
+    g+=`<line x1="${m}" x2="${W-m}" y1="${y+rh}" y2="${y+rh}" stroke="${d===0?'#000':'#bbb'}" stroke-width="${d===0?.25:.12}"/>`;
+    const name=t.grp?t.name:t.name+(d===0&&t.spec&&P?`（${t.spec}）`:'');
+    const tx=d<=1?m+1+d*2:m+cw*.36+1+(d-2)*2,mx=d<=1?cw*.36-2-d*2:cw*.64-2-(d-2)*2;
+    const ew=[...name].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* 欄に収まらないときだけ横に縮める */
+    g+=T(tx,y+rh/2+fs*.35,name,`font-size="${fs}"${d===0?' font-weight="700"':''}${ew>mx?` textLength="${mx.toFixed(2)}" lengthAdjust="spacingAndGlyphs"`:''}`);
+    const c=C[t.id];if(!c||c.ps==null)return;
+    const bar=(id,lab,col,yy,h)=>{const q=C[id],a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${yy}" width="${Math.max(.4,b-a)}" height="${h}" fill="${col}" stroke="#333" stroke-width=".08"/>`;
+      if(lab){g+=T((a+b)/2,yy-.6,`${byId[id].name}　${q.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`);g+=T(a-.5,yy+h*.8,String(num(q.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,yy+h*.8,String(num(q.pe+1)),`font-size="${f2s}" fill="#334"`)}};
+    const bh=Math.min(3.2,rh*.36),by=y+rh*.55;
+    if(!P)bar(t.id,true,t.cPlan||S.colors.plan,by,bh);
+    else if(t.collapsed){const ls=leafIds(t.id);for(const l of ls)bar(l,ls.length===1,byId[l].cPlan||S.colors.plan,by,bh);
+      if(ls.length>1){const a=X2(c.ps),b=X2(c.pe+1);g+=T((a+b)/2,by-.6,`${t.name}　${c.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`)+T(a-.5,by+bh*.8,String(num(c.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,by+bh*.8,String(num(c.pe+1)),`font-size="${f2s}" fill="#334"`)}}
+    else if(V.showParBar!==false){const a=X2(c.ps),b=X2(c.pe+1);g+=`<rect x="${a}" y="${by+bh*.3}" width="${Math.max(.4,b-a)}" height="${bh*.4}" fill="${S.colors.parent}"/>`}
+  });
+  /* 予定パス：前の工程の完了 → 後の工程の開始（線の点は画面と同じ） */
+  if(V.showPlanLinks){const bh=Math.min(3.2,rh*.36);
+    for(const l of state.links){if(l.kind!=='plan')continue;const ia=rowOf(l.from),ib=rowOf(l.to);if(ia==null||ib==null||ia===ib)continue;
+      const a=C[l.from],b=C[l.to];if(!a||!b)continue;const how=l.how||'es',xa=how[0]==='s'?X2(a.ps):X2(a.pe+1),xb=how[1]==='e'?X2(b.pe+1):X2(b.ps);
+      const ya=y0+ia*rh+rh*.55+bh/2,yb=y0+ib*rh+rh*.55+(ib>ia?0:bh),col=S.colors.linkPlan;
+      g+=`<path d="M${xa} ${ya}V${yb}${Math.abs(xb-xa)>.3?`M${xa} ${yb}H${xb}`:''}" stroke="${col}" stroke-width=".25" fill="none" marker-end="url(#pa)"/>`}}
+  /* 工期終了線 */
+  if(k1!=null){const x=X2(k1+1);g+=`<line x1="${x}" x2="${x}" y1="${top}" y2="${cy}" stroke="#000" stroke-width=".3" stroke-dasharray="2 .8 .4 .8"/>`+T(x+.6,top+hh+3,md(k1),'font-size="2.2"')}
+  /* 外枠 */
+  g+=`<rect x="${m}" y="${top}" width="${W-2*m}" height="${cy-top}" fill="none" stroke="#000" stroke-width=".35"/>`;
+  /* 凡例 */
+  const ly=cy;g+=`<rect x="${m}" y="${ly}" width="${W-2*m}" height="${leg}" fill="none" stroke="#000" stroke-width=".3"/><line x1="${x0}" x2="${x0}" y1="${ly}" y2="${ly+leg}" stroke="#000" stroke-width=".3"/>`;
+  g+=T(m+cw/2,ly+leg/2+1.1,'凡　　例','font-size="3" text-anchor="middle"');
+  let lx=x0+6;const li=(svg,t)=>{g+=svg(lx)+T(lx+13,ly+leg/2+1,t,'font-size="2.6"');lx+=13+t.length*2.8+8};
+  li(x=>`<rect x="${x}" y="${ly+leg/2-1.2}" width="10" height="2.4" fill="${S.colors.plan}" stroke="#333" stroke-width=".08"/>`,'予定工程（数字は工期始からの日数）');
+  li(x=>`<path d="M${x} ${ly+leg/2}H${x+10}" stroke="${S.colors.linkPlan}" stroke-width=".3" marker-end="url(#pa)"/>`,'パス');
+  S.periods.forEach((p,i)=>li(x=>`<rect x="${x}" y="${ly+1.5}" width="10" height="${leg-3}" fill="${offColor(p,i)}" fill-opacity=".35"/>`,p.name||'作業不能期間'));
+  li(x=>`<line x1="${x}" x2="${x+10}" y1="${ly+leg/2}" y2="${ly+leg/2}" stroke="#000" stroke-width=".3" stroke-dasharray="2 .8 .4 .8"/>`,'工期終了線');
+  /* 特記事項 */
+  if(PR.note&&(G.length||Rr.length)){let ny=ly+leg+5;g+=T(m+2,ny,'≪特記事項≫','font-size="3.2"');ny+=4;
+    const tbl=(title,cols,data)=>{const tw=cols.reduce((a,c)=>a+c[1],0);let tx=m+10;g+=T(tx,ny,title,'font-size="2.8"');ny+=1.5;
+      const rowsT=[cols.map(c=>c[0]),...data];rowsT.forEach((rr,j)=>{let x=tx;rr.forEach((v,k)=>{g+=`<rect x="${x}" y="${ny}" width="${cols[k][1]}" height="5" fill="${j?'none':'#f1f3f5'}" stroke="#000" stroke-width=".15"/>`+T(x+cols[k][1]/2,ny+3.5,String(v??''),`font-size="2.4" text-anchor="middle"`);x+=cols[k][1]});ny+=5});ny+=4};
+    if(G.length)tbl('交通誘導警備員',[['工事区分',42],['工程',36],['使用期間',44],['総日数',14],['1＋雨休率',16],['計上員数',58],['備考',14]],
+      G.map(x=>[x.area,x.t.name,`${fmt(x.c.ps)}〜${fmt(x.c.pe)}`,x.dur,f2(1+x.rate),`${Math.round(x.w*10)/10}≒${x.wc}${x.n!=null?`×${x.n}人日＝${x.pd}人日`:'日×（人数未入力）'}`,x.note]));
+    if(Rr.length)tbl('仮設材（賃料期間）',[['工事区分',42],['仮設材',34],['設置の工程',40],['撤去の工程',40],['賃料期間（設置完了〜撤去開始）',50],['日数',14]],
+      Rr.map(r=>[r.area,r.mats.join('・'),r.as.map(t=>t.name).join('・'),r.bs.map(t=>t.name).join('・'),`${fmt(r.ca.pe)}〜${fmt(r.cb.ps)}`,r.days+'日']));
+  }
+  const defs=`<defs><marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="2.2" markerHeight="2.2" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${S.colors.linkPlan}"/></marker></defs>`;
+  return{svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}" font-family="BIZ UDPGothic,Yu Gothic,Meiryo,sans-serif">${defs}${g}</svg>`,L,rows:rows.length,d0,d1};
+}
+function openPrint(){
+  if(!PROJ){toast('工事を開いてから印刷してください');return}
+  const draw=()=>{const r=printSVG(PR.o);$('#pv-prev').innerHTML=r.svg;
+    $('#pv-info').textContent=`A3 ${r.L.o==='land'?'横':'縦'}${PR.o==='auto'?'（自動で選択）':''}　${r.rows}行　${fmt(r.d0)}〜${fmt(r.d1-1)}　行の高さ ${r.L.rh.toFixed(1)}mm`;return r};
+  openModal(`<h2>印刷（A3）</h2><div class="pv"><div class="pvo">
+<label>用紙の向き<select id="pv-o" class="btn"><option value="auto">自動（行の数と期間から選ぶ）</option><option value="land">A3 横</option><option value="port">A3 縦</option></select></label>
+<label>1コマの日数<select id="pv-step" class="btn">${[5,7,10,14,15,30].map(n=>`<option value="${n}"${PR.step===n?' selected':''}>${n}日</option>`).join('')}</select></label>
+<label class="chk"><input type="checkbox" id="pv-note"${PR.note?' checked':''}> 特記事項（交通誘導警備員・仮設材の賃料期間）を入れる</label>
+<p class="hint">行は画面のアウトラインどおりです（例：アウトライン3なら種別まで）。畳んだ行は1行にまとめ、下の工程のバーをその行に描きます。行を減らしたいときはアウトラインを変えてから開き直してください。<br>パスは「表示の設定」で予定パスを出しているときに印刷します。</p>
+<p class="hint" id="pv-info"></p>
+<p class="hint">印刷の画面で、用紙サイズを A3 にし、余白は「なし」または「既定」、倍率は100%にしてください。「PDFに保存」を選ぶと PDF にできます。</p>
+</div><div class="pvp" id="pv-prev"></div></div>
+<div class="mf"><span class="sp"></span><button class="btn" id="pv-cancel">閉じる</button><button class="btn pri" id="pv-go">印刷する</button></div>`,true);
+  $('#pv-o').value=PR.o;draw();
+  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;draw()};
+  $('#pv-cancel').onclick=closeModal;
+  $('#pv-go').onclick=()=>{const r=printSVG(PR.o);const pv=$('#printv');pv.innerHTML=r.svg;
+    let st=$('#print-page');if(!st){st=document.createElement('style');st.id='print-page';document.head.appendChild(st)}
+    st.textContent=`@page{size:A3 ${r.L.o==='land'?'landscape':'portrait'};margin:0}`;
+    closeModal();setTimeout(()=>{window.print();},50)};
+}
 
 /* ---------- アウトライン（Excelのように階層ごとに畳む） ---------- */
 const depthOf=t=>{let d=0,p=t.parent;while(p&&d<99){d++;p=byId[p]?.parent}return d};
@@ -2564,6 +2693,7 @@ on('#v-kind','change',e=>{state.view.kind=e.target.value;mode.last=null;renderCh
 const vt=(id,k)=>on(id,'change',e=>{state.view[k]=e.target.checked;saveLocalView();renderChart()});
 vt('#v-crit','showCrit');vt('#v-lp','showPlanLinks');vt('#v-la','showActLinks');vt('#v-ln','lblName');vt('#v-ls','lblStart');vt('#v-le','lblEnd');vt('#v-lact','lblAct');vt('#v-lw','lblWait');vt('#v-pbar','showParBar');
 on('#v-subs','change',e=>{state.view.subRows=e.target.checked;saveLocalView();renderAll(true)});
+on('#b-print','click',()=>openPrint());
 on('#v-icon','change',e=>{state.view.iconOnly=e.target.checked;saveLocalView();updateUI()});
 on('#v-foot','change',e=>{state.view.showFoot=e.target.checked;saveLocalView();renderAll(true)});
 on('#b-foot','click',()=>{state.view.footFold=!state.view.footFold;saveLocalView();renderFoot()});
