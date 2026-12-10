@@ -1349,7 +1349,7 @@ function maxDepth(){let m=0;for(const t of state.tasks)if(!(kids[t.id]||[]).leng
 /* アウトライン n：Excel と同じく階層 n まで表示（1＝工事区分だけ、2＝工種まで、3＝種別まで…）。畳んだ行は1行にまとめ、下のバーをその行に描く */
 function curLevel(){const ps=state.tasks.filter(t=>(kids[t.id]||[]).length);if(!ps.length)return 1;
   for(let n=1;n<=maxDepth()+1;n++)if(ps.every(t=>t.collapsed===(depthOf(t)>=n-1)))return n;return 0}
-function setLevel(n){for(const t of state.tasks)if((kids[t.id]||[]).length)t.collapsed=depthOf(t)>=n-1;saveLocalView();renderAll(true)}
+function setLevel(n){colChange(()=>{for(const t of state.tasks)if((kids[t.id]||[]).length)t.collapsed=depthOf(t)>=n-1})}
 
 /* ---------- 検索（工事区分〜細別・下位工程の名称、規格、歩掛） ----------
    当たった行は黄色。畳んだ行の下に当たりがあれば、その行の左端に印。候補を選ぶと上の階層を開いてその行へ移る */
@@ -1501,8 +1501,12 @@ function sameAsSaved(){if(!PROJ)return false;const a=canon(curData()),b=canon(JS
 function stepUndo(from,to){const r=merge3(JSON.parse(from),JSON.parse(to),curData());applyContent(r.data);recompute();fixParentLinks();dirty=!sameAsSaved();renderAll(true)}
 function markDirty(){dirty=true}
 function mutate(fn,defer){const pre=snap();fn();normalize();index();fixParentLinks();pushUndo(pre,snap());markDirty();if(defer)setTimeout(()=>renderAll(),0);else renderAll()}
-function undo(){if(RO||!PROJ)return;const e=undoS.pop();if(!e){toast('元に戻せる操作はありません');return}redoS.push(e);stepUndo(e.post,e.pre);toast('元に戻しました（Ctrl+Y でやり直し）')}
-function redo(){if(RO||!PROJ)return;const e=redoS.pop();if(!e){toast('やり直せる操作はありません');return}undoS.push(e);stepUndo(e.pre,e.post);toast('やり直しました')}
+/* 折りたたみ・展開も元に戻す／やり直しの履歴に入れる（表示だけの変更なので、工程のデータには触らない） */
+const colSnap=()=>JSON.stringify(state.tasks.filter(t=>t.collapsed).map(t=>t.id));
+function colChange(fn){const pre=colSnap();fn();const post=colSnap();if(pre!==post){undoS.push({col:true,pre,post});redoS=[]}saveLocalView();renderAll(true)}
+function applyCol(js){const S2=new Set(JSON.parse(js));for(const t of state.tasks)t.collapsed=S2.has(t.id);saveLocalView();renderAll(true)}
+function undo(){if(RO||!PROJ)return;const e=undoS.pop();if(!e){toast('元に戻せる操作はありません');return}redoS.push(e);if(e.col){applyCol(e.pre);toast('折りたたみを元に戻しました（Ctrl+Y でやり直し）');return}stepUndo(e.post,e.pre);toast('元に戻しました（Ctrl+Y でやり直し）')}
+function redo(){if(RO||!PROJ)return;const e=redoS.pop();if(!e){toast('やり直せる操作はありません');return}undoS.push(e);if(e.col){applyCol(e.post);toast('折りたたみをやり直しました');return}stepUndo(e.pre,e.post);toast('やり直しました')}
 function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('show'),2600)}
 function csvText(){
   const q=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -2086,7 +2090,7 @@ lin.addEventListener('change',e=>{const el=e.target,k=el.dataset.k,id=el.closest
 lin.addEventListener('focusin',e=>{const id=e.target.closest('.row')?.dataset.id;if(id&&id!==sel)select(id)});
 lin.addEventListener('click',e=>{const row=e.target.closest('.row,.mhead');if(!row)return;const id=row.dataset.id;
   if(e.target.closest('[data-lamp]')){const t=byId[id];if(!t)return;if(!owns(id)){deny();return}mutate(()=>{if(t.hideBar)delete t.hideBar;else t.hideBar=true});toast(t.hideBar?`「${t.name}」のバーを隠しました（行のランプを押すと戻ります）`:`「${t.name}」のバーを表示しました`);return}
-  if(e.target.closest('[data-tg]')){if(id.startsWith('grp:')){GCOL.has(id)?GCOL.delete(id):GCOL.add(id);renderAll(true);return}const t=byId[id];t.collapsed=!t.collapsed;saveLocalView();renderAll(true);return}
+  if(e.target.closest('[data-tg]')){if(id.startsWith('grp:')){GCOL.has(id)?GCOL.delete(id):GCOL.add(id);renderAll(true);return}const t=byId[id];colChange(()=>{t.collapsed=!t.collapsed});return;renderAll(true);return}
   if(id!==sel)select(id)});
 lin.addEventListener('dblclick',e=>{if(e.target.closest('.wbs,.grip,.ro')){const id=e.target.closest('.row,.mhead').dataset.id;if(byId[id]&&byId[id].cmt)return;openDetail(id)}});
 lin.addEventListener('pointerdown',e=>{const g=e.target.closest('.grip');if(!g||e.button!==0)return;const id=g.closest('.row,.mhead').dataset.id;e.preventDefault();
