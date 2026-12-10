@@ -2667,11 +2667,14 @@ function buildKoteiXml0(fileName){
   const t0=parse(K.to)??(()=>{let m=null;for(const k in C){const e=C[k]&&C[k].pe;if(e!=null&&(m==null||e>m))m=e}return m})(),dn=n=>n==null?'':String(n-f0+1),r2=v=>v==null||v===''||!isFinite(v)?'':String(Math.round(v*100)/100);
   const rep={conv:[],fixed:[],warn:[],rev:[]};
   let NO=0;const nextNo=()=>++NO;
-  /* ランプを消した工程（とその下）は書き出さない */
-  const HID=id=>{for(let x=byId[id];x;x=byId[x.parent])if(x.hideBar)return true;return false};
-  const shown=ks=>ks.filter(k=>!k.hideBar&&!k.cmt);
+  /* 画面に見えているバーだけ書き出す：工程の行（畳んだ上位工程の中なら、いちばん外側の畳んだ行）から
+     その工程までのどこかでランプを消していれば書き出さない。開いた上位工程のランプを消しても、下の行が点いていれば書き出す */
+  const rowT=id=>{let r=id;for(let x=byId[byId[id].parent];x;x=byId[x.parent])if(x.collapsed)r=x.id;return r};
+  const HID=id=>hidUnder(id,rowT(id));
+  const vis=k=>!k.cmt&&leafIds(k.id).some(l=>!HID(l));
+  const shown=ks=>ks.filter(vis);
   const leafOf=id=>{const L=leafIds(id).filter(x=>!HID(x));return L.length?L:[id]};
-  rep.hid=state.tasks.filter(t=>t.hideBar&&!(t.parent&&HID(t.parent))).map(t=>t.frame?({yoyu:'余裕期間',prep:'準備工',clean:'跡片付け'}[t.frame]||t.name):t.name);
+  rep.hid=state.tasks.filter(t=>!t.cmt&&!(kids[t.id]||[]).some(x=>!x.cmt)&&HID(t.id)).map(t=>t.frame?({yoyu:'余裕期間',prep:'準備工',clean:'跡片付け'}[t.frame]||t.name):`${t.name}${t.spec?'（'+t.spec+'）':''}`);
   /* 1) 体系の木を組む（番号は出てくる順に振る） */
   const pkey=new Map();          /* 末端のタスクID → {no:L4の番号, per:期間} */
   const L4s=[];                  /* {node, task, pers:[タスク…]} */
@@ -2691,7 +2694,7 @@ function buildKoteiXml0(fileName){
   const roots=[];
   const yo=fr('yoyu'),pr=fr('prep'),cl=fr('clean');
   if(yo||pr)roots.push(grp('準備工',1,[...(yo?[grp('余裕期間',2,[grp('余裕期間',3,[l4(yo,[yo])])])]:[]),...(pr?[grp('準備工',2,[grp('準備工',3,[l4(pr,[pr])])])]:[])]));
-  for(const t of state.tasks)if(!t.parent&&!t.frame&&!t.hideBar&&!t.cmt)roots.push(...build(t,1));
+  for(const t of state.tasks)if(!t.parent&&!t.frame&&vis(t))roots.push(...build(t,1));
   if(cl)roots.push(grp('後片付け工',1,[grp('後片付け工',2,[grp('後片付け工',3,[l4(cl,[cl])])])]));
   /* 番号：前から順に（体系の番号→その中身） */
   const bukOfL4=n=>{const b=(n.t.buk||[]).map(x=>({b:x})),h=(n.t.xml&&n.t.xml.hdr)||[];for(const x of h)b.splice(Math.min(x.i,b.length),0,{h:x});return b};
@@ -2803,7 +2806,7 @@ async function exportKoteiXml(){
 ${R2.conv.length?`<h3>完了日の関連付けを開始日の接続に置き換えたもの（${R2.conv.length}件）</h3><ul class="hint">${li(R2.conv)}</ul>`:''}
 ${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出し）（${R2.rev.length}件）</h3><ul class="hint">${li(R2.rev)}</ul>`:''}
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
-${R2.hid&&R2.hid.length?`<h3>ランプを消した工程（書き出していません）（${R2.hid.length}件）</h3><ul class="hint">${li(R2.hid)}</ul>`:''}
+${R2.hid&&R2.hid.length?`<h3>画面にバーが見えていない工程（書き出していません）（${R2.hid.length}件）</h3><p class="hint">ランプを消した行と、ランプを消して畳んだ上位工程の中の工程です。畳み方を変えると、書き出す工程も変わります。</p><ul class="hint">${li(R2.hid)}</ul>`:''}
 ${R2.lost&&R2.lost.length?`<h3>基準の工程を書き出さないため、接続なしで書いた工程（${R2.lost.length}件）</h3><ul class="hint">${li(R2.lost)}</ul>`:''}
 ${R2.blk&&R2.blk.length?`<h3>上位工程の暦日数の直接入力（XMLには反映していません）</h3><ul class="hint">${li(R2.blk)}</ul><p class="hint">XMLには上位工程の日数を書く欄が無いため、下の工程どおりの日程で書き出しました。後ろの工程の日程もそれに合わせています。</p>`:''}
 ${R2.warn.length?`<h3>注意</h3><ul class="hint">${li(R2.warn)}</ul>`:''}
