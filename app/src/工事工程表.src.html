@@ -1280,6 +1280,15 @@ function printSVG(orient){
   /* 行 */
   const RI={},LR={};rows.forEach((r,i)=>{RI[r.t.id]=i;if(r.merged)RI[r.merged.id]=i;if(r.t.collapsed)for(const l of leafIds(r.t.id))LR[l]=i;else if(!(kids[r.t.id]||[]).length)LR[r.t.id]=i});
   const rowOf=id=>LR[id]!=null?LR[id]:RI[id];
+  /* バーの形：画面と同じく 端部（両端を矢印）と 塗り（斜線 右上がり・右下がり）を印刷にも反映する */
+  const PHP=new Map();
+  const pHatch=(col,dir)=>{const k=dir+col;if(!PHP.has(k))PHP.set(k,`<pattern id="php${PHP.size}" width="1.2" height="1.2" patternUnits="userSpaceOnUse" patternTransform="rotate(${dir==='up'?45:-45})"><rect width=".45" height="1.2" fill="${col}"/></pattern>`);return`url(#php${[...PHP.keys()].indexOf(k)})`};
+  const pShape=(t,a,b,yy,h,col,edge)=>{const w=Math.max(.4,b-a),fl=t&&(t.barFill==='up'||t.barFill==='down')?t.barFill:'',st=edge||fl?` stroke="#333" stroke-width="${fl?.12:.08}"`:'';
+    const fill=fl?pHatch(col,fl):col;
+    if(t&&t.barEnd==='both'){const m=yy+h/2,ah=Math.min(h*1.05,w/3),t1=yy+h*.22,t2=yy+h*.78,h1=yy-h*.25,h2=yy+h*1.25,L=a+ah,Rr=b-ah;
+      const dd=`M${L} ${t1}H${Rr}V${h1}L${b} ${m}L${Rr} ${h2}V${t2}H${L}V${h2}L${a} ${m}L${L} ${h1}Z`;
+      return(fl?`<path d="${dd}" fill="#fff"/>`:'')+`<path d="${dd}" fill="${fill}"${st}/>`}
+    return(fl?`<rect x="${a}" y="${yy}" width="${w}" height="${h}" fill="#fff"/>`:'')+`<rect x="${a}" y="${yy}" width="${w}" height="${h}" fill="${fill}"${st}/>`};
   rows.forEach((r,i)=>{const t=r.t,y=y0+i*rh,d=r.depth,P=(kids[t.id]||[]).length;
     g+=`<line x1="${m}" x2="${W-m}" y1="${y+rh}" y2="${y+rh}" stroke="${d===0?'#000':'#bbb'}" stroke-width="${d===0?.25:.12}"/>`;
     if(t.cmt){if(t.name)g+=T(d<=1?m+1+d*2:m+cw*.36+1,y+rh/2+fs*.35,t.name,`font-size="${fs}" font-style="italic" fill="#333"`);return}   /* コメント行：文字だけ（欄からはみ出してチャートにかかってよい） */
@@ -1290,14 +1299,14 @@ function printSVG(orient){
     const ew=[...name].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* 欄に収まらないときだけ横に縮める */
     g+=T(tx,y+rh/2+fs*.35,name,`font-size="${fs}"${d===0?' font-weight="700"':''}${ew>mx?` textLength="${mx.toFixed(2)}" lengthAdjust="spacingAndGlyphs"`:''}`);
     if(hidUnder(t.id,null))return;const c=visRange(t);if(!c||c.ps==null)return;
-    const bar=(id,lab,col,yy,h)=>{const q=C[id],a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${yy}" width="${Math.max(.4,b-a)}" height="${h}" fill="${col}" stroke="#333" stroke-width=".08"/>`;
+    const bar=(id,lab,col,yy,h)=>{const q=C[id],a=X2(q.ps),b=X2(q.pe+1);g+=pShape(byId[id],a,b,yy,h,col,true);
       if(lab){g+=T((a+b)/2,yy-.6,`${byId[id].name}　${q.dur}日`,`font-size="${f2s}" text-anchor="middle" fill="#334"`);g+=T(a-.5,yy+h*.8,String(num(q.ps)),`font-size="${f2s}" text-anchor="end" fill="#334"`)+T(b+.5,yy+h*.8,String(num(q.pe+1)),`font-size="${f2s}" fill="#334"`)}};
     const bh=Math.min(3.2,rh*.36),by=y+rh*.55;
     if(!P)bar(t.id,true,t.cPlan||S.colors.plan,by,bh);
     else if(t.collapsed){const ls=visLeaves(t.id);if(!ls.length)return;
       if(c.block)bar(t.id,true,t.cPlan||byId[ls[0]].cPlan||S.colors.plan,by,bh);
       else if(ls.length===1)bar(ls[0],true,byId[ls[0]].cPlan||S.colors.plan,by,bh);
-      else{for(const l of ls){const q=C[l];if(!q||q.ps==null)continue;const a=X2(q.ps),b=X2(q.pe+1);g+=`<rect x="${a}" y="${by}" width="${Math.max(.4,b-a)}" height="${bh}" fill="${byId[l].cPlan||S.colors.plan}"/>`}
+      else{for(const l of ls){const q=C[l];if(!q||q.ps==null)continue;const a=X2(q.ps),b=X2(q.pe+1);g+=pShape(byId[l],a,b,by,bh,byId[l].cPlan||S.colors.plan,false)}
         const iv=c.block?[[c.ps,c.pe+1]]:ls.map(l=>C[l]).filter(q=>q&&q.ps!=null).map(q=>[q.ps,q.pe+1]).sort((p,q)=>p[0]-q[0]),un=[];
         for(const v of iv){const u=un[un.length-1];if(u&&v[0]<=u[1])u[1]=Math.max(u[1],v[1]);else un.push(v.slice())}
         for(const[p,q]of un)g+=`<rect x="${X2(p)}" y="${by}" width="${Math.max(.4,X2(q)-X2(p))}" height="${bh}" fill="none" stroke="#333" stroke-width=".08"/>`}
@@ -1331,7 +1340,7 @@ function printSVG(orient){
     if(Rr.length)tbl('仮設材（賃料期間）',[['工事区分',42],['仮設材',40],['賃料期間（設置完了〜撤去開始）',54],['日数',16]],
       Rr.map(r=>[r.area,r.mats.join('・'),`${fmt(r.ca.pe)}〜${fmt(r.cb.ps)}`,r.days+'日']));
   }
-  const defs=`<defs><marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="2.2" markerHeight="2.2" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${S.colors.linkPlan}"/></marker></defs>`;
+  const defs=`<defs>${[...PHP.values()].join('')}<marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="2.2" markerHeight="2.2" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${S.colors.linkPlan}"/></marker></defs>`;
   return{svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}" font-family="BIZ UDPGothic,Yu Gothic,Meiryo,sans-serif">${defs}${g}</svg>`,L,rows:rows.length,d0,d1};
 }
 function openPrint(){
