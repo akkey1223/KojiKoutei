@@ -3213,7 +3213,10 @@ function buildKoteiXml0(fileName){
   const K=state.settings.koji,S=state.settings,f0=parse(K.from);
   if(f0==null)throw new Error('工事情報の工期（自）が未入力です');
   const t0=parse(K.to)??(()=>{let m=null;for(const k in C){const e=C[k]&&C[k].pe;if(e!=null&&(m==null||e>m))m=e}return m})(),dn=n=>n==null?'':String(n-f0+1),r2=v=>v==null||v===''||!isFinite(v)?'':String(Math.round(v*100)/100);
-  const rep={conv:[],fixed:[],warn:[],rev:[]};
+  const rep={conv:[],fixed:[],warn:[],rev:[],traf:[]};
+  /* 交通整理工・交通誘導員の種別か：名前に交通整理・交通管理・交通誘導などを含むか、下の工程がすべて交通誘導員の集計の対象 */
+  const TRAF_RE=/交通整理|交通管理|交通誘導|誘導員|誘導警備/;
+  const isTrafficT=k=>TRAF_RE.test(k.name||'')||(()=>{const L=leafIds(k.id).filter(l=>!HID(l));return L.length>0&&L.every(l=>isGuard(byId[l]))})();
   let NO=0;const nextNo=()=>++NO;
   /* 画面に見えているバーだけ書き出す：工程の行（畳んだ上位工程の中なら、いちばん外側の畳んだ行）から
      その工程までのどこかでランプを消していれば書き出さない。開いた上位工程のランプを消しても、下の行が点いていれば書き出す */
@@ -3236,6 +3239,10 @@ function buildKoteiXml0(fileName){
     if(!ks.length||isSub){let pers=isSub?ks:[t];if(pers.length>3){rep.warn.push(`「${t.name}」の下位工程が${pers.length}つあります。期間は3つまでなので、4つ目以降（${pers.slice(3).map(x=>x.name).join('、')}）は書き出していません`);pers=pers.slice(0,3)}
       const n=l4(t,pers);return lv<4?[pad(t,lv,n)]:[n]}
     if(lv>=4){rep.warn.push(`「${t.name}」より下は5階層以上あるため、末端の工程をそれぞれレベル4として書き出しました`);return ks.flatMap(k=>leafOf(k.id).map(id=>l4(byId[id],[byId[id]])))}
+    /* 交通整理工・交通誘導員は特別扱い：工種（レベル2）の中にあっても「工種名(種別名)」の工種として、元の工種のすぐ後ろに同じ段で分けて書く */
+    if(lv===2){const sp=ks.filter(isTrafficT),nm2=ks.filter(k=>!sp.includes(k));
+      if(sp.length){rep.traf.push(...sp.map(k=>`${t.name} ＞ ${k.name} → 「${t.name}(${k.name})」`));
+        return[...(nm2.length?[grp(t.name,lv,nm2.flatMap(k=>build(k,lv+1)))]:[]),...sp.map(k=>grp(`${t.name}(${k.name})`,lv,build(k,lv+1)))]}}
     return[grp(t.name,lv,ks.flatMap(k=>build(k,lv+1)),lv===1?{施工個所:String(procNum(t.proc))}:null)];
   };
   const fr=f=>state.tasks.find(t=>t.frame===f&&!t.hideBar);
@@ -3356,6 +3363,7 @@ ${R2.rev.length?`<h3>逆算の工程（後ろの工程への接続で書き出�
 ${R2.fixed.length?`<h3>アンカー（接続なし・開始日で書き出し）</h3><ul class="hint">${li(R2.fixed)}</ul>`:''}
 ${R2.hid&&R2.hid.length?`<h3>画面にバーが見えていない工程（書き出していません）（${R2.hid.length}件）</h3><p class="hint">ランプを消した行と、ランプを消して畳んだ上位工程の中の工程です。畳み方を変えると、書き出す工程も変わります。</p><ul class="hint">${li(R2.hid)}</ul>`:''}
 ${R2.lost&&R2.lost.length?`<h3>基準の工程を書き出さないため、接続なしで書いた工程（${R2.lost.length}件）</h3><ul class="hint">${li(R2.lost)}</ul>`:''}
+${R2.traf&&R2.traf.length?`<h3>交通整理工・交通誘導員（工種として分けて書き出し）</h3><ul class="hint">${li(R2.traf)}</ul>`:''}
 ${R2.blk&&R2.blk.length?`<h3>上位工程の暦日数の直接入力（XMLには反映していません）</h3><ul class="hint">${li(R2.blk)}</ul><p class="hint">XMLには上位工程の日数を書く欄が無いため、下の工程どおりの日程で書き出しました。後ろの工程の日程もそれに合わせています。</p>`:''}
 ${R2.warn.length?`<h3>注意</h3><ul class="hint">${li(R2.warn)}</ul>`:''}
 <p class="hint">書式は工程計画作成支援システムの出力に合わせています（Shift_JIS・改行 CRLF）。日数は施工日数で書いています。</p>
