@@ -70,6 +70,8 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .row{display:grid;grid-template-columns:var(--gt);height:36px;border-bottom:1px solid var(--line2);align-items:stretch}
 .row.sel{background:var(--sel)}
 .row.par input[data-k=name]{font-weight:700}
+.row.cmt .cmtc{padding-right:8px}.row.cmt input[data-k=name]{font-style:italic;color:#4a5560;width:100%}
+.row.cmt .cmtk{font-size:11px;color:#fff;background:#8a929c;border-radius:3px;padding:0 4px;margin-right:6px;flex:none}
 .c{display:flex;align-items:center;border-right:1px solid var(--line2);padding:0 3px;font-size:13px;overflow:hidden;white-space:nowrap}
 .c input{width:100%;height:28px;border:1px solid transparent;background:transparent;border-radius:3px;padding:0 4px;font-size:13px}
 .c input:hover{border-color:var(--line)}
@@ -308,6 +310,7 @@ table.ut td{border-top:1px solid var(--line2)}
     <div class="rg ed"><div class="rb">
       <button class="btn" id="b-add" data-ic="add" title="選んでいる工程の下に、同じ階層の工程を追加"><span class="lb">追加</span></button>
       <button class="btn" id="b-child" data-ic="child" title="選んでいる工程の下の階層に工程を追加"><span class="lb">子タスク</span></button>
+      <button class="btn" id="b-cmt" data-ic="cmt" title="選んでいる行の下にコメント行（文字だけの行。日程・XML・集計には使いません）を追加"><span class="lb">コメント行</span></button>
       <button class="btn danger" id="b-del" data-ic="trash" title="選んでいる工程を削除 (Delete)"><span class="lb">削除</span></button>
       <span class="sep"></span>
       <button class="btn" id="b-out" data-ic="outdent" title="階層を1つ上げる"><span class="lb">上の階層へ</span></button>
@@ -1173,10 +1176,11 @@ function aggC(cs,cal){
   if(!isFinite(ps)){ps=pe=todayN}
   return{parent:true,segs:mergeSegs(cs.flatMap(x=>x.segs),cal),asegs:mergeSegs(cs.flatMap(x=>x.asegs),cal),ps,pe,dur:span(ps,pe,cal),prog:ws?pgs/ws:0,as:anyA?as:null,ae:anyA&&allDone?ae:null,aeDraw:anyA?ae:null,cal,err:''}}
 function comp(t,vis){
+  if(t.cmt)return null;   /* コメント行は日程を持たない */
   if(C[t.id])return C[t.id];
   if(vis.has(t.id))return null;
   vis.add(t.id);
-  const ch=kids[t.id]||[],cal=calOf(t);let r;
+  const ch=(kids[t.id]||[]).filter(c=>!c.cmt),cal=calOf(t);let r;
   if(ch.length&&t.collapsed&&+t.sumDur>0&&leafIds(t.id).some(l=>BLK[l]===t.id)){
     /* 暦日数を直接入力して畳んだ上位工程（ブロック）。中の工程を全部は計算しない：
        完了日を後ろの工程から決める細別（完了日基準・逆算）まで計算すると、後ろの工程→この上位工程→その細別 と循環するため */
@@ -1342,7 +1346,7 @@ function visRange(t){const c=C[t.id];if(!c||!c.parent)return c;const ls=visLeave
 /* 跡片付けの開始日（ほかの工程がすべて終わった翌日）も、ランプを消した工程（またはその下）は数えない */
 /* ランプを消した工程（またはその下）か：行の工程 rid から id までのどこかが消えていれば true */
 function hidUnder(id,rid){let x=byId[id];while(x){if(x.hideBar)return true;if(x.id===rid)break;x=byId[x.parent]}return false}
-function leafIds(id){const out=[];const w=x=>{const ch=kids[x]||[];if(!ch.length)out.push(x);else ch.forEach(c=>w(c.id))};w(id);return out}
+function leafIds(id){const out=[];const w=x=>{const ch=(kids[x]||[]).filter(c=>!c.cmt);if(!ch.length){if(!(byId[x]&&byId[x].cmt))out.push(x)}else ch.forEach(c=>w(c.id))};w(id);return out}
 function innerEdges(id){
   const L=leafIds(id),S=new Set(L),E=[];
   for(const v of L){const t=byId[v];for(const k of usedKeys(t)){const r=t[k];if(r&&r.type==='rel')for(const e of r.refs||[])if(S.has(e.ref))E.push(k==='endRule'&&e.base==='start'?[v,e.ref]:[e.ref,v])}}
@@ -1368,7 +1372,7 @@ function inheritToChild(P,ch,isNew){
 function sortSib(a){return a}
 function buildRows(){
   const out=[];FULL=[];WBS={};
-  const walk=(p,depth,pre,hid)=>{sortSib((kids[p]||[]).slice()).forEach((t,i)=>{const w=pre?pre+'.'+(i+1):String(i+1);WBS[t.id]=w;FULL.push(t);if(!hid)out.push({t,depth,wbs:w});walk(t.id,depth+1,w,hid||t.collapsed)})};
+  const walk=(p,depth,pre,hid)=>{let n=0;sortSib((kids[p]||[]).slice()).forEach(t=>{const w=t.cmt?'':pre?pre+'.'+(++n):String(++n);WBS[t.id]=w;FULL.push(t);if(!hid)out.push({t,depth,wbs:w});walk(t.id,depth+1,w,hid||t.collapsed)})};
   const grp=state.view.sort==='proc';
   walk('root',0,'',grp);
   if(grp)groupRows(out);
@@ -1433,6 +1437,8 @@ function rowHTML(r){
   if(r.grp){const t=r.t,c=C[t.id],v={grip:'<div class="c"></div>',wbs:'<div class="c"></div>',name:`<div class="c name"><button class="tg" data-tg title="折りたたみ">${t.collapsed?'▸':'▾'}</button><b>${esc(t.name)}</b>　<small>${r.n}件</small></div>`,
       dur:`<div class="c ro num">${c.dur}</div>`,ps:`<div class="c ro">${fmt(c.ps)}</div>`,pe:`<div class="c ro">${fmt(c.pe)}</div>`,as:`<div class="c ro">${fmt(c.as)}</div>`,ae:`<div class="c ro">${c.ae!=null?fmt(c.ae):''}</div>`,prog:`<div class="c ro num">${Math.round(c.prog)}%</div>`};
     return `<div class="row par grp${t.id===sel?' sel':''}" data-id="${t.id}" title="工程区分「${esc(t.name)}」のタスクをまとめた行">${COLV.map(col=>v[col.k]||'<div class="c"></div>').join('')}</div>`}
+  if(r.t.cmt){const t=r.t,mine=owns(t.id);
+    return `<div class="row cmt${t.id===sel?' sel':''}${mine?(isAdmin()?'':' mine'):' lock'}" data-id="${t.id}" title="コメント行（日程・XML・集計には使いません）">${(()=>{const ni=COLV.findIndex(c=>c.k==='name');return COLV.slice(0,Math.max(0,ni)).map(c=>c.k==='grip'?'<div class="c grip" title="ドラッグで上下に移動">⠿</div>':'<div class="c"></div>').join('')+`<div class="c name cmtc" style="grid-column:${ni+1}/-1;padding-left:${3+r.depth*16}px">`})()}<span class="cmtk">注</span><input data-k="name" value="${esc(t.name)}" placeholder="コメント"${mine?'':' readonly'}></div></div>`}
   const t=r.t,mine=owns(t.id);
   return `<div class="row${C[t.id].parent?' par':''}${t.hideBar?' barhid':''}${t.id===sel?' sel':''}${mine?(isAdmin()?'':' mine'):' lock'}" data-id="${t.id}"${lockTip(t,mine)}>${cellsHTML(t,r.wbs,r.depth,null)}</div>`;
 }
@@ -1699,6 +1705,7 @@ const ICONS={
   io:'M7 17l-4-4 4-4 M3 13h11 M17 7l4 4-4 4 M21 11H10',
   add:'M12 5v14 M5 12h14',
   child:'M5 4v9a3 3 0 0 0 3 3h5 M16 12v8 M12 16h8',
+  cmt:'M4 5h16v11H9l-5 4z M8 9h8 M8 12h5',
   trash:'M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3',
   outdent:'M11 6l-6 6 6 6 M5 12h14',
   indent:'M13 6l6 6-6 6 M19 12H5',
@@ -1732,7 +1739,7 @@ const wareki=n=>{const[y,m,d]=ymd(n);return y>=2019?`令和${y-2018===1?'元':y-
 function printSpan(rows){let d0=Infinity,d1=-Infinity;for(const r of rows){if(hidUnder(r.t.id,null))continue;const c=visRange(r.t);if(c&&c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}return[d0,d1]}
 function printPlan(orient){
   const K=state.settings.koji,S=state.settings,k0=parse(K.from),k1=parse(K.to);
-  const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
+  const rows=ROWS.filter(r=>C[r.t.id]||r.t.cmt),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
   let[d0,d1]=printSpan(rows);
   if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
   const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
@@ -1745,7 +1752,7 @@ function printPlan(orient){
 }
 function printSVG(orient){
   const L=printPlan(orient),K=state.settings.koji,S=state.settings,V=state.view,k0=parse(K.from),k1=parse(K.to);
-  const rows=ROWS.filter(r=>C[r.t.id]),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
+  const rows=ROWS.filter(r=>C[r.t.id]||r.t.cmt),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
   const{W,H,m,cw,head,leg,rh,dw,d0,d1}=L,x0=m+cw,y0=m+head,cy=y0+rows.length*rh,X2=n=>x0+(n-d0)*dw;
   const fs=Math.max(1.8,Math.min(3.2,rh*.42)),f2s=Math.max(1.6,Math.min(2.6,rh*.34)),num=n=>n-(k0??d0);
   const T=(x,y,t,o='')=>`<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" ${o}>${esc(t)}</text>`;
@@ -1775,6 +1782,7 @@ function printSVG(orient){
   const rowOf=id=>LR[id]!=null?LR[id]:RI[id];
   rows.forEach((r,i)=>{const t=r.t,y=y0+i*rh,d=r.depth,P=(kids[t.id]||[]).length;
     g+=`<line x1="${m}" x2="${W-m}" y1="${y+rh}" y2="${y+rh}" stroke="${d===0?'#000':'#bbb'}" stroke-width="${d===0?.25:.12}"/>`;
+    if(t.cmt){if(t.name)g+=T(d<=1?m+1+d*2:m+cw*.36+1,y+rh/2+fs*.35,t.name,`font-size="${fs}" font-style="italic" fill="#333"`);return}   /* コメント行：文字だけ（欄からはみ出してチャートにかかってよい） */
     const name=t.grp?t.name:t.name+(d===0&&t.spec&&P?`（${t.spec}）`:'');
     const tx=d<=1?m+1+d*2:m+cw*.36+1+(d-2)*2,mx=d<=1?cw*.36-2-d*2:cw*.64-2-(d-2)*2;
     const ew=[...name].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* 欄に収まらないときだけ横に縮める */
@@ -1916,7 +1924,7 @@ function jumpTo(id){
      パスが引かれていなくても、関連付けでつながっていればパスとみなす（欄には「（関連付け）」と出す）。
      賃料期間＝設置の完了日〜撤去の開始日。日数は設置完了の翌日から撤去開始の前日まで（添付の工程表の 232〜297 で 65日 と同じ数え方） */
 const GUARD_RE=/交通誘導|誘導員|誘導警備|交通管理/;
-const isGuard=t=>t&&!(kids[t.id]||[]).length&&!t.frame&&(t.guard&&t.guard.on!=null?!!t.guard.on:GUARD_RE.test(t.name||''));
+const isGuard=t=>t&&!t.cmt&&!(kids[t.id]||[]).length&&!t.frame&&(t.guard&&t.guard.on!=null?!!t.guard.on:GUARD_RE.test(t.name||''));
 const topOf=t=>{let x=t,g=0;while(x.parent&&byId[x.parent]&&g++<20)x=byId[x.parent];return x};
 const areaOf=t=>{const a=topOf(t);return a===t?'':a.name+(a.spec?'（'+a.spec+'）':'')};
 const pathOf=t=>{const a=[];let p=t.parent,g=0;while(p&&byId[p]&&byId[p].parent&&g++<20){a.unshift(byId[p].name);p=byId[p].parent}return a};
@@ -1931,7 +1939,7 @@ const RENT_MAT=['敷鉄板','覆工板','山留材','鋼矢板','H形鋼','仮�
 const RENT_SET=/設置|打設|架設/,RENT_REM=/撤去|引抜/;
 /* 仮設材の役割：詳細設定で指定（設置／撤去／対象外）があればそれ、無ければ工程名から（設置・打設・架設＝設置、撤去・引抜＝撤去、両方を含む名前は対象外） */
 function rentRole(t){
-  if(!t||(kids[t.id]||[]).length||t.frame)return null;
+  if(!t||t.cmt||(kids[t.id]||[]).length||t.frame)return null;
   const r=t.rent&&t.rent.role;if(r==='none')return null;if(r==='set'||r==='rem')return r;
   const n=String(t.name||''),st=RENT_SET.test(n),rm=RENT_REM.test(n);return st&&!rm?'set':rm&&!st?'rem':null;
 }
@@ -2020,6 +2028,7 @@ function ensureInput(){if(state.view.sort!=='input'){state.view.sort='input';toa
 function newTask(start){return T(uid(),'新しいタスク',null,{startRule:{type:'fixed',date:iso(start)},endRule:{type:'fixed',date:iso(start)}})}
 function addTask(asChild){
   const ref=sel&&byId[sel];if(asChild&&!ref){toast('親にするタスクを選んでください');return}
+  if(asChild&&ref.cmt){toast('コメント行の下には工程を追加できません');return}
   if(RO)return deny();
   if(asChild&&!owns(ref.id))return deny('自分が担当しているタスクの下にだけ子タスクを追加できます');
   if(!asChild){const par=ref?ref.parent:null;if(!(par?owns(par):isAdmin()))return deny(par?'この階層への追加は、親タスクの担当者か管理者だけができます':'最上位の工程の追加は管理者だけができます')}
@@ -2030,6 +2039,14 @@ function addTask(asChild){
     else{t.parent=ref.parent;state.tasks.splice(subEnd(ref.id),0,t)}
     sel=t.id});
   setTimeout(()=>{const i=lin.querySelector(`.row[data-id="${t.id}"] input[data-k=name]`);if(i){i.focus();i.select()}},0);
+}
+/* コメント行：選んでいる行の下（同じ階層）に、文字だけの行を足す */
+function addComment(){
+  if(RO)return deny();const ref=sel&&byId[sel];const par=ref?ref.parent:null;
+  if(!(par?owns(par):isAdmin()))return deny(par?'この階層への追加は、親タスクの担当者か管理者だけができます':'最上位への追加は管理者だけができます');
+  ensureInput();let t;
+  mutate(()=>{t=newTask(todayN);t.cmt=true;t.name='';t.parent=par;if(ref)state.tasks.splice(subEnd(ref.id),0,t);else{const ci=state.tasks.findIndex(x=>x.frame==='clean');state.tasks.splice(ci<0?state.tasks.length:ci,0,t)}sel=t.id});
+  setTimeout(()=>{const i=lin.querySelector(`.row[data-id="${t.id}"] input[data-k=name]`);if(i){i.focus()}},0);
 }
 function delTask(){
   if(!sel||!byId[sel])return;const ids=subtreeIds(sel),P=byId[sel].parent;
@@ -2043,12 +2060,15 @@ function delTask(){
   toast('削除しました（Ctrl+Z で元に戻せます）');
 }
 function indent(){const t=sel&&byId[sel];if(!t)return;if(!owns(t.id))return deny();ensureInput();const sib=kids[t.parent||'root'],i=sib.indexOf(t);if(i<=0){toast('直前に同じ階層のタスクがありません');renderAll();return}
+  if(sib[i-1].cmt){toast('コメント行の下には入れられません');renderAll();return}
+  if(t.cmt&&!(kids[sib[i-1].id]||[]).some(x=>!x.cmt)){toast('コメント行は、下に工程のある上位工程の中にだけ入れられます');renderAll();return}
   if(!owns(sib[i-1].id))return deny('移動先の親タスクが担当外のため、管理者に依頼してください');
   const P=sib[i-1],wasLeaf=!(kids[P.id]||[]).length;mutate(()=>{t.parent=P.id;P.collapsed=false;if(wasLeaf)inheritToChild(P,t,false);sanitize()})}
 function outdent(){const t=sel&&byId[sel];if(!t||!t.parent)return;if(!owns(t.id))return deny();{const gp=byId[t.parent].parent;if(!(gp?owns(gp):isAdmin()))return deny('移動先の階層が担当外のため、管理者に依頼してください')}ensureInput();const P=byId[t.parent];mutate(()=>{const b=extract(t.id);t.parent=P.parent;state.tasks.splice(subEnd(P.id),0,...b);sanitize()})}
 function moveSib(dir){const t=sel&&byId[sel];if(!t)return;if(!(t.parent?owns(t.parent):isAdmin()))return deny('並べ替えは、親タスクの担当者か管理者だけができます');ensureInput();const sib=kids[t.parent||'root'],i=sib.indexOf(t),o=sib[i+dir];if(!o){renderAll();return}
   mutate(()=>{const b=extract(t.id);const at=dir<0?state.tasks.indexOf(o):subEnd(o.id);state.tasks.splice(at,0,...b)})}
 function moveTo(id,tid,pos){
+  if(pos==='child'&&(byId[tid].cmt||(byId[id].cmt&&!(kids[tid]||[]).some(x=>!x.cmt))))pos='after';   /* コメント行は子を持たない・工程の下にだけ入る */
   if(subtreeIds(id).has(tid)){toast('自分の下位タスクには移動できません');return}
   {const np=pos==='child'?tid:byId[tid].parent;if(!owns(id)||!(np?owns(np):isAdmin())){deny('移動元か移動先が担当外のため、管理者に依頼してください');renderAll(true);return}}
   const wasLeaf=!(kids[tid]||[]).length;
@@ -2572,14 +2592,14 @@ csvg.addEventListener('contextmenu',e=>{if(drag)return;const h=hit(pt(e),e.targe
 
 /* ---------- 表の操作 ---------- */
 /* 右クリック：工程区分を分けるかどうか聞く（Shift を押しながらならブラウザのメニュー） */
-lin.addEventListener('contextmenu',e=>{if(e.shiftKey)return;const row=e.target.closest('.row,.mhead');if(!row)return;const id=row.dataset.id;if(!id||id.startsWith('grp:')||!byId[id]||byId[id].frame)return;e.preventDefault();select(id);openSplit(id)});
+lin.addEventListener('contextmenu',e=>{if(e.shiftKey)return;const row=e.target.closest('.row,.mhead');if(!row)return;const id=row.dataset.id;if(!id||id.startsWith('grp:')||!byId[id]||byId[id].frame||byId[id].cmt)return;e.preventDefault();select(id);openSplit(id)});
 lin.addEventListener('change',e=>{const el=e.target,k=el.dataset.k,id=el.closest('.row')?.dataset.id;if(k&&id)editCell(id,k,el.value)});
 lin.addEventListener('focusin',e=>{const id=e.target.closest('.row')?.dataset.id;if(id&&id!==sel)select(id)});
 lin.addEventListener('click',e=>{const row=e.target.closest('.row,.mhead');if(!row)return;const id=row.dataset.id;
   if(e.target.closest('[data-lamp]')){const t=byId[id];if(!t)return;if(!owns(id)){deny();return}mutate(()=>{if(t.hideBar)delete t.hideBar;else t.hideBar=true});toast(t.hideBar?`「${t.name}」のバーを隠しました（行のランプを押すと戻ります）`:`「${t.name}」のバーを表示しました`);return}
   if(e.target.closest('[data-tg]')){if(id.startsWith('grp:')){GCOL.has(id)?GCOL.delete(id):GCOL.add(id);renderAll(true);return}const t=byId[id];t.collapsed=!t.collapsed;saveLocalView();renderAll(true);return}
   if(id!==sel)select(id)});
-lin.addEventListener('dblclick',e=>{if(e.target.closest('.wbs,.grip,.ro')){const id=e.target.closest('.row,.mhead').dataset.id;openDetail(id)}});
+lin.addEventListener('dblclick',e=>{if(e.target.closest('.wbs,.grip,.ro')){const id=e.target.closest('.row,.mhead').dataset.id;if(byId[id]&&byId[id].cmt)return;openDetail(id)}});
 lin.addEventListener('pointerdown',e=>{const g=e.target.closest('.grip');if(!g||e.button!==0)return;const id=g.closest('.row,.mhead').dataset.id;e.preventDefault();
   if(!owns(id)){select(id);deny();return}
   if(state.view.sort!=='input'){ensureInput();sel=id;renderAll(true)}else select(id);
@@ -2616,7 +2636,7 @@ function closeModal(){$('#modal').classList.remove('open');modalOpen=false}
 $('#modal').addEventListener('pointerdown',e=>{if(e.target.id==='modal')closeModal()});
 function refOptions(id){const sub=subtreeIds(id);const anc=new Set();let p=byId[id]?.parent;while(p){anc.add(p);p=byId[p]?.parent}
   return FULL.filter(t=>!sub.has(t.id)&&!anc.has(t.id)).map(t=>({id:t.id,label:WBS[t.id]+' '+t.name}))}
-function openDetail(id){
+function openDetail(id){if(byId[id]&&byId[id].cmt){toast('コメント行は名称の欄で直接書き換えます');return}
   const t=byId[id];if(!t)return;const c=C[id],P=c.parent;sel=id;renderChart();
   const opts=refOptions(id);
   const work={s:[],e:[],d:[]},modes={s:'max',e:'max',d:'min'},dates={s:'',e:'',d:''};
@@ -3160,7 +3180,7 @@ function buildKoteiXml0(fileName){
   let NO=0;const nextNo=()=>++NO;
   /* ランプを消した工程（とその下）は書き出さない */
   const HID=id=>{for(let x=byId[id];x;x=byId[x.parent])if(x.hideBar)return true;return false};
-  const shown=ks=>ks.filter(k=>!k.hideBar);
+  const shown=ks=>ks.filter(k=>!k.hideBar&&!k.cmt);
   const leafOf=id=>{const L=leafIds(id).filter(x=>!HID(x));return L.length?L:[id]};
   rep.hid=state.tasks.filter(t=>t.hideBar&&!(t.parent&&HID(t.parent))).map(t=>t.frame?({yoyu:'余裕期間',prep:'準備工',clean:'跡片付け'}[t.frame]||t.name):t.name);
   /* 1) 体系の木を組む（番号は出てくる順に振る） */
@@ -3182,7 +3202,7 @@ function buildKoteiXml0(fileName){
   const roots=[];
   const yo=fr('yoyu'),pr=fr('prep'),cl=fr('clean');
   if(yo||pr)roots.push(grp('準備工',1,[...(yo?[grp('余裕期間',2,[grp('余裕期間',3,[l4(yo,[yo])])])]:[]),...(pr?[grp('準備工',2,[grp('準備工',3,[l4(pr,[pr])])])]:[])]));
-  for(const t of state.tasks)if(!t.parent&&!t.frame&&!t.hideBar)roots.push(...build(t,1));
+  for(const t of state.tasks)if(!t.parent&&!t.frame&&!t.hideBar&&!t.cmt)roots.push(...build(t,1));
   if(cl)roots.push(grp('後片付け工',1,[grp('後片付け工',2,[grp('後片付け工',3,[l4(cl,[cl])])])]));
   /* 番号：前から順に（体系の番号→その中身） */
   const bukOfL4=n=>{const b=(n.t.buk||[]).map(x=>({b:x})),h=(n.t.xml&&n.t.xml.hdr)||[];for(const x of h)b.splice(Math.min(x.i,b.length),0,{h:x});return b};
@@ -3335,7 +3355,7 @@ function openIO(){
 
 /* ---------- ツールバー ---------- */
 const on=(id,ev,fn)=>$(id).addEventListener(ev,fn);
-on('#b-add','click',()=>addTask(false));on('#b-child','click',()=>addTask(true));on('#b-del','click',delTask);
+on('#b-add','click',()=>addTask(false));on('#b-child','click',()=>addTask(true));on('#b-cmt','click',addComment);on('#b-del','click',delTask);
 on('#b-in','click',indent);on('#b-out','click',outdent);on('#b-up','click',()=>moveSib(-1));on('#b-down','click',()=>moveSib(1));
 on('#b-pin','click',togglePin);on('#b-per','click',()=>sel?openSubs(sel):toast('下位工程を作る工程を選んでください'));
 on('#b-detail','click',()=>sel?openDetail(sel):toast('タスクを選んでください'));
