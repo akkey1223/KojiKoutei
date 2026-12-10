@@ -3417,7 +3417,8 @@ function buildKoteiXlsx(){
   const colL=i=>{let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
   /* ---- 横：A4 横（余白はシステムの出力と同じ）に、日程の列の幅か1列の日数で収める ---- */
   const PW=(297-2*18)/25.4*72,PH=(210-2*19)/25.4*72;           /* 印刷できる幅・高さ（pt） */
-  const pxW=w=>Math.trunc(w*7+5),FIX=pxW(3.375)+pxW(15.5)+pxW(.875)+pxW(15.625)+8;   /* A・B・F・AP の列（px）＋ゆとり */
+  /* 列の幅（文字数）→ px：この書式（游ゴシック 11）の Excel は 1文字＝8px（システムの 4.625 が 37px） */
+  const pxW=w=>Math.round(w*8),FIX=pxW(3.375)+pxW(15.5)+pxW(.875)+pxW(15.625)+4;   /* A・B・F・AP の列（px）＋ゆとり */
   const avail=Math.floor(PW/.75)-FIX;
   const lastEnd=Math.max(t0??f0,...rows.flatMap(r=>r.runs.map(x=>x.b)));if(t0==null)t0=lastEnd;
   const days=lastEnd-f0+1,MINW=20;
@@ -3454,7 +3455,7 @@ function buildKoteiXlsx(){
   const cellXml=(r,c,o)=>{const ref=colL(c)+(r+1),v=o.v;if(!v)return`<c r="${ref}" s="${o.s}"/>`;
     if(v.t==='n')return`<c r="${ref}" s="${o.s}"><v>${v.v}</v></c>`;if(v.t==='f')return`<c r="${ref}" s="${o.s}"><f>${v.f}</f><v>${v.v}</v></c>`;
     return`<c r="${ref}" s="${o.s}" t="inlineStr"><is><t xml:space="preserve">${esX(v.v)}</t></is></c>`};
-  const W=c=>c===0?3.375:c===1?15.5:c===2?20.625:c===3?5.25:c===4?5.5:c===5?.875:c===CAP?15.625:(w-5)/7;
+  const W=c=>c===0?3.375:c===1?15.5:c===2?20.625:c===3?5.25:c===4?5.5:c===5?.875:c===CAP?15.625:w/8;
   const cols=[...Array(CAP+1).keys()].map(c=>`<col min="${c+1}" max="${c+1}" width="${+W(c).toFixed(6)}" style="1" customWidth="1"${c>=2&&c<=4?' hidden="1"':''}/>`).join('');
   const sheetXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colL(CAP)}${LAST+1}"/><sheetViews><sheetView showGridLines="0" tabSelected="1" view="pageBreakPreview" zoomScaleNormal="100" zoomScaleSheetLayoutView="100" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="10.5"/><cols>${cols}</cols><sheetData>${sheet.map((row,r)=>`<row r="${r+1}" spans="1:${CAP+1}" ht="${RH[r]}" customHeight="1">${row.map((o,c)=>cellXml(r,c,o)).join('')}</row>`).join('')}</sheetData><mergeCells count="${merges.length}">${merges.map(m=>`<mergeCell ref="${m}"/>`).join('')}</mergeCells><pageMargins left="0.70866141732283472" right="0.70866141732283472" top="0.74803149606299213" bottom="0.74803149606299213" header="0.31496062992125984" footer="0.31496062992125984"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="1"/><headerFooter><oddFooter>&amp;C- &amp;P -</oddFooter></headerFooter><drawing r:id="rId1"/></worksheet>`;
