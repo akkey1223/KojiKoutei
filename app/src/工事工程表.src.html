@@ -1223,7 +1223,13 @@ for(const b of document.querySelectorAll('[data-ic]')){const d=ICONS[b.dataset.i
    ・左に 工種（工事区分・工種）／種別（種別より下）の欄、右にバーとパス（予定パス）、作業不能期間の網掛け、工期終了線
    ・下に凡例と特記事項（交通誘導警備員・仮設材の賃料期間）
    ・用紙の向きは 自動／横／縦。自動は、行の高さと日の幅が無理なく取れる方を選ぶ */
-const PR={o:'auto',note:true,step:10};
+const PR={o:'auto',note:true,step:10,merge:true};
+/* 印刷の行：工種の行（2段目。開いていてバーの無い行）と、そのすぐ下の最初の種別の行を1行にまとめて行を節約する
+   （工種の欄に工種名、種別の欄に種別名）。まとめた工種の行は r.merged に入れる */
+function printRows(){const rows=ROWS.filter(r=>C[r.t.id]||r.t.cmt).map(r=>Object.assign({},r));if(!PR.merge)return rows;
+  const out=[];for(let i=0;i<rows.length;i++){const r=rows[i],n=rows[i+1];
+    if(r.depth===1&&!r.t.collapsed&&!r.grp&&(kids[r.t.id]||[]).some(x=>!x.cmt)&&n&&n.t.parent===r.t.id&&n.depth===2&&!n.t.cmt){n.merged=r.t;continue}
+    out.push(r)}return out}
 /* 作業不能期間のコメント（印刷の網掛けの中の文字）：期間ごとに 印刷する／しない（prLbl）と文字（prText。空なら「名称　期間」）を持つ。
    印刷画面で切り替えたときは、管理者なら工事のデータに残し、それ以外の人はこの画面を開いている間だけ */
 const PRL=new Map();
@@ -1233,7 +1239,7 @@ const wareki=n=>{const[y,m,d]=ymd(n);return y>=2019?`令和${y-2018===1?'元':y-
 function printSpan(rows){let d0=Infinity,d1=-Infinity;for(const r of rows){if(hidUnder(r.t.id,null))continue;const c=visRange(r.t);if(c&&c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}return[d0,d1]}
 function printPlan(orient){
   const K=state.settings.koji,S=state.settings,k0=parse(K.from),k1=parse(K.to);
-  const rows=ROWS.filter(r=>C[r.t.id]||r.t.cmt),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
+  const rows=printRows(),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
   let[d0,d1]=printSpan(rows);
   if(k0!=null)d0=Math.min(d0,k0);if(k1!=null)d1=Math.max(d1,k1+1);if(!isFinite(d0)){d0=todayN;d1=todayN+30}
   const base=k0??d0;d0=base+Math.floor((d0-base)/PR.step)*PR.step;d1=base+Math.ceil((d1-base)/PR.step+0.5)*PR.step;
@@ -1246,7 +1252,7 @@ function printPlan(orient){
 }
 function printSVG(orient){
   const L=printPlan(orient),K=state.settings.koji,S=state.settings,V=state.view,k0=parse(K.from),k1=parse(K.to);
-  const rows=ROWS.filter(r=>C[r.t.id]||r.t.cmt),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
+  const rows=printRows(),G=guardRows(),Rr=rentalRows().filter(r=>r.as.length&&r.bs.length);
   const{W,H,m,cw,head,leg,rh,dw,d0,d1}=L,x0=m+cw,y0=m+head,cy=y0+rows.length*rh,X2=n=>x0+(n-d0)*dw;
   const fs=Math.max(1.8,Math.min(3.2,rh*.42)),f2s=Math.max(1.6,Math.min(2.6,rh*.34)),num=n=>n-(k0??d0);
   const T=(x,y,t,o='')=>`<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" ${o}>${esc(t)}</text>`;
@@ -1272,11 +1278,13 @@ function printSVG(orient){
     if(d<d1){g+=T(x+.6,top+3,md(d),'font-size="2.1"');g+=T(x+.6,top+hh/2+3,String(num(d)),'font-size="2.1"')}}
   g+=`<line x1="${x0}" x2="${W-m}" y1="${top+hh/2}" y2="${top+hh/2}" stroke="#000" stroke-width=".2"/>`;
   /* 行 */
-  const RI={},LR={};rows.forEach((r,i)=>{RI[r.t.id]=i;if(r.t.collapsed)for(const l of leafIds(r.t.id))LR[l]=i;else if(!(kids[r.t.id]||[]).length)LR[r.t.id]=i});
+  const RI={},LR={};rows.forEach((r,i)=>{RI[r.t.id]=i;if(r.merged)RI[r.merged.id]=i;if(r.t.collapsed)for(const l of leafIds(r.t.id))LR[l]=i;else if(!(kids[r.t.id]||[]).length)LR[r.t.id]=i});
   const rowOf=id=>LR[id]!=null?LR[id]:RI[id];
   rows.forEach((r,i)=>{const t=r.t,y=y0+i*rh,d=r.depth,P=(kids[t.id]||[]).length;
     g+=`<line x1="${m}" x2="${W-m}" y1="${y+rh}" y2="${y+rh}" stroke="${d===0?'#000':'#bbb'}" stroke-width="${d===0?.25:.12}"/>`;
     if(t.cmt){if(t.name)g+=T(d<=1?m+1+d*2:m+cw*.36+1,y+rh/2+fs*.35,t.name,`font-size="${fs}" font-style="italic" fill="#333"`);return}   /* コメント行：文字だけ（欄からはみ出してチャートにかかってよい） */
+    if(r.merged){const mn=r.merged.name,mx1=cw*.36-4,ew1=[...mn].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* まとめた工種の名前を工種の欄に */
+      g+=T(m+3,y+rh/2+fs*.35,mn,`font-size="${fs}"${ew1>mx1?` textLength="${mx1.toFixed(2)}" lengthAdjust="spacingAndGlyphs"`:''}`)}
     const name=t.grp?t.name:t.name+(d===0&&t.spec&&P?`（${t.spec}）`:'');
     const tx=d<=1?m+1+d*2:m+cw*.36+1+(d-2)*2,mx=d<=1?cw*.36-2-d*2:cw*.64-2-(d-2)*2;
     const ew=[...name].reduce((a,ch)=>a+(/[\x20-\x7e｡-ﾟ]/.test(ch)?.55:1),0)*fs;   /* 欄に収まらないときだけ横に縮める */
@@ -1333,6 +1341,7 @@ function openPrint(){
   openModal(`<h2>印刷（A3）</h2><div class="pv"><div class="pvo">
 <label>用紙の向き<select id="pv-o" class="btn"><option value="auto">自動（行の数と期間から選ぶ）</option><option value="land">A3 横</option><option value="port">A3 縦</option></select></label>
 <label>1コマの日数<select id="pv-step" class="btn">${[5,7,10,14,15,30].map(n=>`<option value="${n}"${PR.step===n?' selected':''}>${n}日</option>`).join('')}</select></label>
+<label class="chk"><input type="checkbox" id="pv-merge"${PR.merge?' checked':''}> 工種と最初の種別を1行にまとめる（行を節約）</label>
 <label class="chk"><input type="checkbox" id="pv-note"${PR.note?' checked':''}> 特記事項（交通誘導警備員・仮設材の賃料期間）を入れる</label>
 ${(state.settings.periods||[]).length?`<div><div style="font-size:13px">作業不能期間のコメントを入れる</div>${state.settings.periods.map((p,i)=>`<label class="chk"><input type="checkbox" data-pl="${i}"${prLblOn(i)?' checked':''}> ${esc(p.name||'作業不能期間')}${p.prText?`<small>（${esc(p.prText)}）</small>`:''}</label>`).join('')}<div class="hint" style="font-size:11px">文字は「作業不能期間・色」で期間ごとに変えられます</div></div>`:''}
 <p class="hint">行は画面のアウトラインどおりです（例：アウトライン3なら種別まで）。畳んだ行は1行にまとめ、下の工程のバーをその行に描きます。行を減らしたいときはアウトラインを変えてから開き直してください。<br>パスは「表示の設定」で予定パスを出しているときに印刷します。</p>
@@ -1341,7 +1350,7 @@ ${(state.settings.periods||[]).length?`<div><div style="font-size:13px">作業�
 </div><div class="pvp" id="pv-prev"></div></div>
 <div class="mf"><span class="sp"></span><button class="btn" id="pv-cancel">閉じる</button><button class="btn pri" id="pv-go">印刷する</button></div>`,true);
   $('#pv-o').value=PR.o;draw();
-  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;if(e.target.dataset&&e.target.dataset.pl!=null){const i=+e.target.dataset.pl,on=e.target.checked;if(isAdmin()&&!RO){PRL.delete(i);mutate(()=>{const P0=state.settings.periods[i];if(on)delete P0.prLbl;else P0.prLbl=false})}else PRL.set(i,on)}draw()};
+  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;if(e.target.id==='pv-merge')PR.merge=e.target.checked;if(e.target.dataset&&e.target.dataset.pl!=null){const i=+e.target.dataset.pl,on=e.target.checked;if(isAdmin()&&!RO){PRL.delete(i);mutate(()=>{const P0=state.settings.periods[i];if(on)delete P0.prLbl;else P0.prLbl=false})}else PRL.set(i,on)}draw()};
   $('#pv-cancel').onclick=closeModal;
   $('#pv-go').onclick=()=>{const r=printSVG(PR.o);const pv=$('#printv');pv.innerHTML=r.svg;
     let st=$('#print-page');if(!st){st=document.createElement('style');st.id='print-page';document.head.appendChild(st)}
