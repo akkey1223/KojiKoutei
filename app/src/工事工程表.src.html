@@ -1223,7 +1223,11 @@ for(const b of document.querySelectorAll('[data-ic]')){const d=ICONS[b.dataset.i
    ・左に 工種（工事区分・工種）／種別（種別より下）の欄、右にバーとパス（予定パス）、作業不能期間の網掛け、工期終了線
    ・下に凡例と特記事項（交通誘導警備員・仮設材の賃料期間）
    ・用紙の向きは 自動／横／縦。自動は、行の高さと日の幅が無理なく取れる方を選ぶ */
-const PR={o:'auto',note:true,step:10,offLbl:true};
+const PR={o:'auto',note:true,step:10};
+/* 作業不能期間のコメント（印刷の網掛けの中の文字）：期間ごとに 印刷する／しない（prLbl）と文字（prText。空なら「名称　期間」）を持つ。
+   印刷画面で切り替えたときは、管理者なら工事のデータに残し、それ以外の人はこの画面を開いている間だけ */
+const PRL=new Map();
+const prLblOn=i=>{const p=state.settings.periods[i];return PRL.has(i)?PRL.get(i):!(p&&p.prLbl===false)};
 const wareki=n=>{const[y,m,d]=ymd(n);return y>=2019?`令和${y-2018===1?'元':y-2018}年${m}月${d}日`:`${y}年${m}月${d}日`};
 /* 印刷の期間：バーを描く行だけで決める（ランプを消した行とその下の行は描かないので数えない。上位工程は見えている下の工程の期間） */
 function printSpan(rows){let d0=Infinity,d1=-Infinity;for(const r of rows){if(hidUnder(r.t.id,null))continue;const c=visRange(r.t);if(c&&c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}return[d0,d1]}
@@ -1257,7 +1261,7 @@ function printSVG(orient){
   const top=m+10,hh=head-10;
   for(let d=d0;d<d1;){const i=offIdx(d);if(i>=0){let e=d;while(e+1<d1&&offIdx(e+1)===i)e++;const p=S.periods[i];
       g+=`<rect x="${X2(d)}" y="${y0}" width="${(e-d+1)*dw}" height="${rows.length*rh}" fill="${offColor(p,i)}" fill-opacity=".35"/>`;
-      if(PR.offLbl)g+=T((X2(d)+X2(e+1))/2,y0+Math.min(rows.length*rh/2,40),`${p.name||'作業不能期間'}　${md(d)} 〜 ${md(e)}`,'font-size="3" text-anchor="middle" fill="#1d3557"');d=e+1}else d++}
+      if(prLblOn(i))g+=T((X2(d)+X2(e+1))/2,y0+Math.min(rows.length*rh/2,40),String(p.prText||'').trim()||`${p.name||'作業不能期間'}　${md(d)} 〜 ${md(e)}`,'font-size="3" text-anchor="middle" fill="#1d3557"');d=e+1}else d++}
   /* 目盛り：月と、工期始からの日数（${PR.step}日ごと） */
   g+=`<rect x="${m}" y="${top}" width="${W-2*m}" height="${hh}" fill="none" stroke="#000" stroke-width=".3"/>`;
   g+=T(m+cw*.18,top+hh-2,'工　種','font-size="3" text-anchor="middle"')+T(m+cw*.36+cw*.64/2,top+hh-2,'種　別','font-size="3" text-anchor="middle"');
@@ -1330,14 +1334,14 @@ function openPrint(){
 <label>用紙の向き<select id="pv-o" class="btn"><option value="auto">自動（行の数と期間から選ぶ）</option><option value="land">A3 横</option><option value="port">A3 縦</option></select></label>
 <label>1コマの日数<select id="pv-step" class="btn">${[5,7,10,14,15,30].map(n=>`<option value="${n}"${PR.step===n?' selected':''}>${n}日</option>`).join('')}</select></label>
 <label class="chk"><input type="checkbox" id="pv-note"${PR.note?' checked':''}> 特記事項（交通誘導警備員・仮設材の賃料期間）を入れる</label>
-<label class="chk"><input type="checkbox" id="pv-off"${PR.offLbl?' checked':''}> 作業不能期間のコメント（名称と期間。例：出水期 6/1〜10/31）を入れる</label>
+${(state.settings.periods||[]).length?`<div><div style="font-size:13px">作業不能期間のコメントを入れる</div>${state.settings.periods.map((p,i)=>`<label class="chk"><input type="checkbox" data-pl="${i}"${prLblOn(i)?' checked':''}> ${esc(p.name||'作業不能期間')}${p.prText?`<small>（${esc(p.prText)}）</small>`:''}</label>`).join('')}<div class="hint" style="font-size:11px">文字は「作業不能期間・色」で期間ごとに変えられます</div></div>`:''}
 <p class="hint">行は画面のアウトラインどおりです（例：アウトライン3なら種別まで）。畳んだ行は1行にまとめ、下の工程のバーをその行に描きます。行を減らしたいときはアウトラインを変えてから開き直してください。<br>パスは「表示の設定」で予定パスを出しているときに印刷します。</p>
 <p class="hint" id="pv-info"></p>
 <p class="hint" style="color:#b45309">用紙はプリンターの設定が優先されます。印刷の画面の「詳細設定」で用紙サイズを <b>A3</b>、倍率を <b>100%</b> にしてください（DocuWorks Printer などはプロパティの用紙サイズも A3 に）。送信先を「PDFに保存」にすると、そのまま A3 の PDF になります。</p>
 </div><div class="pvp" id="pv-prev"></div></div>
 <div class="mf"><span class="sp"></span><button class="btn" id="pv-cancel">閉じる</button><button class="btn pri" id="pv-go">印刷する</button></div>`,true);
   $('#pv-o').value=PR.o;draw();
-  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;if(e.target.id==='pv-off')PR.offLbl=e.target.checked;draw()};
+  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;if(e.target.dataset&&e.target.dataset.pl!=null){const i=+e.target.dataset.pl,on=e.target.checked;if(isAdmin()&&!RO){PRL.delete(i);mutate(()=>{const P0=state.settings.periods[i];if(on)delete P0.prLbl;else P0.prLbl=false})}else PRL.set(i,on)}draw()};
   $('#pv-cancel').onclick=closeModal;
   $('#pv-go').onclick=()=>{const r=printSVG(PR.o);const pv=$('#printv');pv.innerHTML=r.svg;
     let st=$('#print-page');if(!st){st=document.createElement('style');st.id='print-page';document.head.appendChild(st)}
@@ -2270,7 +2274,7 @@ function openSettings(){if(!isAdmin())return deny('作業不能期間・色の�
   openModal(`<h2>作業不能期間・色の設定</h2>
 <h3>作業不能期間</h3>
 <p class="hint">「作業不能期間には施工しない」にしたタスク（詳細設定で切り替え）は、この期間を飛ばして日程を組みます。毎年くり返す期間（河川の出水期など）は「毎年」にチェックし、開始年・終了年で適用する年を絞れます。網掛けの色は期間ごとに選べます（未設定は登録順の既定の色。1つ目は橙）。</p>
-<table class="pt"><tbody id="s-per">${S.periods.map((p,i)=>`<tr><td><input class="fld" data-pi="${i}" data-f="name" value="${esc(p.name)}" placeholder="名称（例：河川の出水期）" style="width:11em"></td><td><input class="fld" type="date" data-pi="${i}" data-f="from" value="${esc(p.from)}"></td><td>〜</td><td><input class="fld" type="date" data-pi="${i}" data-f="to" value="${esc(p.to)}"></td><td style="white-space:nowrap"><label class="chk"><input type="checkbox" data-pi="${i}" data-f="yearly"${p.yearly?' checked':''}> 毎年</label></td><td style="white-space:nowrap${p.yearly?'':';opacity:.4'}"><input class="fld" type="number" data-pi="${i}" data-f="y0" value="${esc(p.y0??'')}" placeholder="開始年" style="width:6em"${p.yearly?'':' disabled'}>〜<input class="fld" type="number" data-pi="${i}" data-f="y1" value="${esc(p.y1??'')}" placeholder="終了年" style="width:6em"${p.yearly?'':' disabled'}></td><td style="white-space:nowrap"><input type="color" data-pi="${i}" data-f="color" value="${offColor(p,i)}" title="登録していない色を選ぶ" style="width:44px;vertical-align:middle"><button class="btn" data-pcd="${i}" title="既定の色（登録順に決まる色）に戻す"${p.color?'':' disabled'}>既定</button></td><td><button class="btn" data-pdel="${i}">削除</button></td></tr><tr><td colspan="9" style="padding-top:0"><span class="hint" style="margin-right:6px">色見本</span><span class="opal">${offPal().map(c=>`<button type="button" class="sw${offColor(p,i).toLowerCase()===c.toLowerCase()?' on':''}" data-psw="${i}" data-c="${c}" title="${c}" style="background:${c}"></button>`).join('')}</span></td></tr>`).join('')}</tbody></table>
+<table class="pt"><tbody id="s-per">${S.periods.map((p,i)=>`<tr><td><input class="fld" data-pi="${i}" data-f="name" value="${esc(p.name)}" placeholder="名称（例：河川の出水期）" style="width:11em"></td><td><input class="fld" type="date" data-pi="${i}" data-f="from" value="${esc(p.from)}"></td><td>〜</td><td><input class="fld" type="date" data-pi="${i}" data-f="to" value="${esc(p.to)}"></td><td style="white-space:nowrap"><label class="chk"><input type="checkbox" data-pi="${i}" data-f="yearly"${p.yearly?' checked':''}> 毎年</label></td><td style="white-space:nowrap${p.yearly?'':';opacity:.4'}"><input class="fld" type="number" data-pi="${i}" data-f="y0" value="${esc(p.y0??'')}" placeholder="開始年" style="width:6em"${p.yearly?'':' disabled'}>〜<input class="fld" type="number" data-pi="${i}" data-f="y1" value="${esc(p.y1??'')}" placeholder="終了年" style="width:6em"${p.yearly?'':' disabled'}></td><td style="white-space:nowrap"><input type="color" data-pi="${i}" data-f="color" value="${offColor(p,i)}" title="登録していない色を選ぶ" style="width:44px;vertical-align:middle"><button class="btn" data-pcd="${i}" title="既定の色（登録順に決まる色）に戻す"${p.color?'':' disabled'}>既定</button></td><td><button class="btn" data-pdel="${i}">削除</button></td></tr><tr><td colspan="9" style="padding-top:0"><span class="hint" style="margin-right:6px">印刷のコメント</span><input class="fld" data-pi="${i}" data-f="prText" value="${esc(p.prText||'')}" placeholder="空欄なら「${esc(p.name||'作業不能期間')}　${p.from?md(parse(p.from)):''} 〜 ${p.to?md(parse(p.to)):''}」" style="width:22em"> <label class="chk"><input type="checkbox" data-pi="${i}" data-f="prLbl"${p.prLbl===false?'':' checked'}> 印刷する</label></td></tr><tr><td colspan="9" style="padding-top:0"><span class="hint" style="margin-right:6px">色見本</span><span class="opal">${offPal().map(c=>`<button type="button" class="sw${offColor(p,i).toLowerCase()===c.toLowerCase()?' on':''}" data-psw="${i}" data-c="${c}" title="${c}" style="background:${c}"></button>`).join('')}</span></td></tr>`).join('')}</tbody></table>
 <button class="btn" id="s-padd" style="margin-top:6px">＋作業不能期間を追加</button>
 <div class="rr" style="margin-top:8px"><span class="hint" style="width:7em">登録した色</span><span class="opal">${offPal().map((c,k)=>`<span style="display:inline-flex;align-items:center;margin-right:6px"><span class="sw" style="background:${c};cursor:default" title="${c}"></span><a href="#" data-prm="${k}" title="この色の登録を外す" style="color:#888;text-decoration:none;margin-left:1px">×</a></span>`).join('')||'<span class="hint">（なし）</span>'}</span>
 <input type="color" id="s-pnew" value="#b6eafb" title="登録する色" style="width:44px;vertical-align:middle"><button class="btn" id="s-preg">色を登録</button>${Array.isArray(state.settings.offPalette)?'<button class="btn" id="s-prst" title="登録した色を最初の並びに戻す">最初の色に戻す</button>':''}</div>
@@ -2287,7 +2291,7 @@ function openSettings(){if(!isAdmin())return deny('作業不能期間・色の�
   box.onchange=e=>{const el=e.target;
     if(el.id==='s-week'){state.view.shadeWeek=el.checked;saveLocalView();renderAll(true);return}
     mutate(()=>{
-    if(el.dataset.pi!=null){const P0=S.periods[+el.dataset.pi],f=el.dataset.f;if(f==='yearly'){P0.yearly=el.checked;if(el.checked&&!P0.y0){P0.y0=ymd(parse(P0.from)??todayN)[0];P0.y1=9999}}else if(f==='y0'||f==='y1')P0[f]=el.value===''?'':+el.value;else P0[f]=el.value}
+    if(el.dataset.pi!=null){const P0=S.periods[+el.dataset.pi],f=el.dataset.f;if(f==='prLbl'){if(el.checked)delete P0.prLbl;else P0.prLbl=false;PRL.delete(+el.dataset.pi)}else if(f==='prText'){const v=el.value.trim();if(v)P0.prText=v;else delete P0.prText}else if(f==='yearly'){P0.yearly=el.checked;if(el.checked&&!P0.y0){P0.y0=ymd(parse(P0.from)??todayN)[0];P0.y1=9999}}else if(f==='y0'||f==='y1')P0[f]=el.value===''?'':+el.value;else P0[f]=el.value}
     else if(el.id.startsWith('s-c-'))S.colors[el.id.slice(4)]=el.value;
     else if(el.id==='s-sat')S.sat=el.checked;else if(el.id==='s-sun')S.sun=el.checked;else if(el.id==='s-nat')S.nat=el.checked});
     if(el.dataset.f==='yearly'||el.dataset.f==='color')openSettings()};
