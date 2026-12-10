@@ -182,6 +182,7 @@ svg text{font-family:inherit}
 @media print{body>*:not(#printv){display:none!important}#printv{display:block!important}body{overflow:visible;display:block;background:#fff}#printv svg{display:block}}
 .pv{display:flex;gap:14px;align-items:flex-start}
 .pv .pvo{flex:none;width:250px;display:flex;flex-direction:column;gap:8px}
+.pv .pvo .chk{display:flex;white-space:normal;align-items:flex-start;line-height:1.4}.pv .pvo .chk input{flex:none;width:auto;height:auto;margin:3px 4px 0 0;display:inline-block;appearance:auto;opacity:1;position:static}
 .pv .pvp{flex:1;overflow:auto;max-height:70vh;background:#e9ecef;padding:10px;text-align:center}
 .pv .pvp svg{background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.25);max-width:100%;height:auto}
 #relmenu{display:none;position:fixed;z-index:60;min-width:260px;max-width:520px;max-height:60vh;overflow:auto;background:var(--bg);border:1px solid #8a929c;border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
@@ -1222,7 +1223,7 @@ for(const b of document.querySelectorAll('[data-ic]')){const d=ICONS[b.dataset.i
    ・左に 工種（工事区分・工種）／種別（種別より下）の欄、右にバーとパス（予定パス）、作業不能期間の網掛け、工期終了線
    ・下に凡例と特記事項（交通誘導警備員・仮設材の賃料期間）
    ・用紙の向きは 自動／横／縦。自動は、行の高さと日の幅が無理なく取れる方を選ぶ */
-const PR={o:'auto',note:true,step:10};
+const PR={o:'auto',note:true,step:10,offLbl:true};
 const wareki=n=>{const[y,m,d]=ymd(n);return y>=2019?`令和${y-2018===1?'元':y-2018}年${m}月${d}日`:`${y}年${m}月${d}日`};
 /* 印刷の期間：バーを描く行だけで決める（ランプを消した行とその下の行は描かないので数えない。上位工程は見えている下の工程の期間） */
 function printSpan(rows){let d0=Infinity,d1=-Infinity;for(const r of rows){if(hidUnder(r.t.id,null))continue;const c=visRange(r.t);if(c&&c.ps!=null){d0=Math.min(d0,c.ps);d1=Math.max(d1,c.pe+1)}}return[d0,d1]}
@@ -1256,7 +1257,7 @@ function printSVG(orient){
   const top=m+10,hh=head-10;
   for(let d=d0;d<d1;){const i=offIdx(d);if(i>=0){let e=d;while(e+1<d1&&offIdx(e+1)===i)e++;const p=S.periods[i];
       g+=`<rect x="${X2(d)}" y="${y0}" width="${(e-d+1)*dw}" height="${rows.length*rh}" fill="${offColor(p,i)}" fill-opacity=".35"/>`;
-      g+=T((X2(d)+X2(e+1))/2,y0+Math.min(rows.length*rh/2,40),`${p.name||'作業不能期間'}　${md(d)} 〜 ${md(e)}`,'font-size="3" text-anchor="middle" fill="#1d3557"');d=e+1}else d++}
+      if(PR.offLbl)g+=T((X2(d)+X2(e+1))/2,y0+Math.min(rows.length*rh/2,40),`${p.name||'作業不能期間'}　${md(d)} 〜 ${md(e)}`,'font-size="3" text-anchor="middle" fill="#1d3557"');d=e+1}else d++}
   /* 目盛り：月と、工期始からの日数（${PR.step}日ごと） */
   g+=`<rect x="${m}" y="${top}" width="${W-2*m}" height="${hh}" fill="none" stroke="#000" stroke-width=".3"/>`;
   g+=T(m+cw*.18,top+hh-2,'工　種','font-size="3" text-anchor="middle"')+T(m+cw*.36+cw*.64/2,top+hh-2,'種　別','font-size="3" text-anchor="middle"');
@@ -1329,13 +1330,14 @@ function openPrint(){
 <label>用紙の向き<select id="pv-o" class="btn"><option value="auto">自動（行の数と期間から選ぶ）</option><option value="land">A3 横</option><option value="port">A3 縦</option></select></label>
 <label>1コマの日数<select id="pv-step" class="btn">${[5,7,10,14,15,30].map(n=>`<option value="${n}"${PR.step===n?' selected':''}>${n}日</option>`).join('')}</select></label>
 <label class="chk"><input type="checkbox" id="pv-note"${PR.note?' checked':''}> 特記事項（交通誘導警備員・仮設材の賃料期間）を入れる</label>
+<label class="chk"><input type="checkbox" id="pv-off"${PR.offLbl?' checked':''}> 作業不能期間のコメント（名称と期間。例：出水期 6/1〜10/31）を入れる</label>
 <p class="hint">行は画面のアウトラインどおりです（例：アウトライン3なら種別まで）。畳んだ行は1行にまとめ、下の工程のバーをその行に描きます。行を減らしたいときはアウトラインを変えてから開き直してください。<br>パスは「表示の設定」で予定パスを出しているときに印刷します。</p>
 <p class="hint" id="pv-info"></p>
 <p class="hint" style="color:#b45309">用紙はプリンターの設定が優先されます。印刷の画面の「詳細設定」で用紙サイズを <b>A3</b>、倍率を <b>100%</b> にしてください（DocuWorks Printer などはプロパティの用紙サイズも A3 に）。送信先を「PDFに保存」にすると、そのまま A3 の PDF になります。</p>
 </div><div class="pvp" id="pv-prev"></div></div>
 <div class="mf"><span class="sp"></span><button class="btn" id="pv-cancel">閉じる</button><button class="btn pri" id="pv-go">印刷する</button></div>`,true);
   $('#pv-o').value=PR.o;draw();
-  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;draw()};
+  $('#mbox').onchange=e=>{if(e.target.id==='pv-o')PR.o=e.target.value;if(e.target.id==='pv-step')PR.step=+e.target.value;if(e.target.id==='pv-note')PR.note=e.target.checked;if(e.target.id==='pv-off')PR.offLbl=e.target.checked;draw()};
   $('#pv-cancel').onclick=closeModal;
   $('#pv-go').onclick=()=>{const r=printSVG(PR.o);const pv=$('#printv');pv.innerHTML=r.svg;
     let st=$('#print-page');if(!st){st=document.createElement('style');st.id='print-page';document.head.appendChild(st)}
